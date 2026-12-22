@@ -32,6 +32,22 @@ Its core engine is packaged as a standalone, zero-filesystem npm library (**[`fl
 
 ---
 
+## Cloud-Native Mapping Summary
+
+| Concept | Azure Logic Apps | AWS Step Functions | GCP Cloud Workflows |
+|---|---|---|---|
+| **Hosted Agent** | Microsoft Foundry Hosted Agent (`Http` action) | Amazon Bedrock AgentCore (`invokeAgentRuntime` / `invokeHarness`) | Gemini Agent Runtime / Vertex AI Agent Engine (`:query`) |
+| **Agent Identity & Auth** | Microsoft Entra Agent ID (`fmi_path` / OBO token exchange) + Managed Identity | Bedrock AgentCore Identity (`getWorkloadAccessToken` / `getResourceOauth2Token` Token Vault) | SPIFFE Agent Identity (`AGENT_IDENTITY` / `USER_DELEGATED_OBO`) + OAuth2 |
+| **Tool / Function** | Azure Functions (`type: "Function"`) | AWS Lambda (`arn:aws:states:::lambda:invoke`) | Cloud Run Functions (`http.post` with `OIDC`) |
+| **HTTP Call** | `type: "Http"` | `arn:aws:states:::http:invoke` (EventBridge `ConnectionArn`) | `call: http.request` |
+| **Sequential / Parallel** | Chained `runAfter` / `Scope` branches | Sequential `Next` / `Parallel` state | Ordered `steps` / `parallel` block |
+| **Condition / Switch** | `If` / `Switch` | `Choice` | `switch` |
+| **Loop** | `Foreach` | `Map` (`INLINE`) | `for` |
+| **Retry / Timeout / Catch** | `retryPolicy` / `limit.timeout` / `Scope` + `Failed,TimedOut` | `Retry` / `TimeoutSeconds` / `Catch` | `try` / `retry` / `except` / `timeout` |
+| **Wait / Transform / End** | `Wait` / `Compose` / `Response` & `Terminate` | `Wait` / `Pass` / `Succeed` & `Fail` | `sys.sleep` / `assign` / `return` & `raise` |
+
+---
+
 ## How to Install
 
 ### Option A: Use the Published npm Library (`flowconverter-core`) in Your Project
@@ -171,19 +187,3 @@ npm run start --workspace=packages/server
    npm view flowconverter-core version
    ```
    Both `@flowconverter/cli` and `@flowconverter/server` already declare `"flowconverter-core": "^1.0.0"` in their dependencies, so they resolve to the local workspace during monorepo development and to the published npm package when installed standalone.
-
----
-
-## Cloud-Native Mapping Summary
-
-| Concept | Azure Logic Apps | AWS Step Functions | GCP Cloud Workflows |
-|---|---|---|---|
-| **Hosted Agent** | Microsoft Foundry Hosted Agent (`Http` action) | Amazon Bedrock AgentCore (`invokeAgentRuntime` / `invokeHarness`) | Gemini Agent Runtime / Vertex AI Agent Engine (`:query`) |
-| **Agent Identity & Auth** | Microsoft Entra Agent ID (`fmi_path` / OBO token exchange) + Managed Identity | Bedrock AgentCore Identity (`getWorkloadAccessToken` / `getResourceOauth2Token` Token Vault) | SPIFFE Agent Identity (`AGENT_IDENTITY` / `USER_DELEGATED_OBO`) + OAuth2 |
-| **Tool / Function** | Azure Functions (`type: "Function"`) | AWS Lambda (`arn:aws:states:::lambda:invoke`) | Cloud Run Functions (`http.post` with `OIDC`) |
-| **HTTP Call** | `type: "Http"` | `arn:aws:states:::http:invoke` (EventBridge `ConnectionArn`) | `call: http.request` |
-| **Sequential / Parallel** | Chained `runAfter` / `Scope` branches | Sequential `Next` / `Parallel` state | Ordered `steps` / `parallel` block |
-| **Condition / Switch** | `If` / `Switch` | `Choice` | `switch` |
-| **Loop** | `Foreach` | `Map` (`INLINE`) | `for` |
-| **Retry / Timeout / Catch** | `retryPolicy` / `limit.timeout` / `Scope` + `Failed,TimedOut` | `Retry` / `TimeoutSeconds` / `Catch` | `try` / `retry` / `except` / `timeout` |
-| **Wait / Transform / End** | `Wait` / `Compose` / `Response` & `Terminate` | `Wait` / `Pass` / `Succeed` & `Fail` | `sys.sleep` / `assign` / `return` & `raise` |

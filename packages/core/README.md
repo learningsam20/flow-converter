@@ -13,6 +13,16 @@
 - **Resilience & Error Handling**: Retries, timeouts, `try`/`catch`/`finally` scopes, and error/timeout branch routing.
 - **Security, Performance & Validation**: Bounded input/node/edge/depth limits, prototype-pollution stripping, URL/CRLF sanitization, $O(V + E)$ graph traversals, typed `FlowConverterError` classes, and built-in `validateCloudWorkflow` verification.
 
+## Cloud-Native Mapping Summary
+
+| Concept | Azure Logic Apps | AWS Step Functions | GCP Cloud Workflows |
+|---|---|---|---|
+| **Hosted Agent** | Microsoft Foundry Hosted Agent | Bedrock AgentCore (`invokeAgentRuntime` / `invokeHarness`) | Vertex AI / Gemini Agent Engine (`:query`) |
+| **Agent Identity & Auth** | Microsoft Entra Agent ID (`fmi_path` / OBO) | AgentCore Identity (`getWorkloadAccessToken` / Token Vault) | SPIFFE Agent Identity + OAuth2 |
+| **Tool / Function** | Azure Functions (`Function`) | AWS Lambda (`lambda:invoke`) | Cloud Run Functions (`OIDC`) |
+| **HTTP / Control Flow** | `Http`, `If`, `Switch`, `Foreach`, `Scope`, `Wait`, `Compose` | `http:invoke`, `Choice`, `Map`, `Parallel`, `Wait`, `Pass` | `http.request`, `switch`, `for`, `parallel`, `sys.sleep`, `assign` |
+| **Retry / Catch** | `retryPolicy`, `limit.timeout`, `Failed,TimedOut` | `Retry`, `TimeoutSeconds`, `Catch` | `try` / `retry` / `except` / `timeout` |
+
 ## How to Install
 
 ```bash
