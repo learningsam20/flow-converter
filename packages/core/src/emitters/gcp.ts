@@ -450,6 +450,70 @@ function emitStepsList(
         break;
       }
 
+      case 'human_approval': {
+        const cfg = node.config;
+        const varBase = sanitizeVarName(stepName, 'approval');
+        const cbVar = `${varBase}_callback`;
+        const notifyUrl = cfg.callbackUrl ?? 'https://approvals.internal.example.com/api/requests';
+
+        steps.push({
+          [`${stepName}_create_callback`]: {
+            call: 'events.create_callback_endpoint',
+            args: {
+              http_callback_method: 'POST',
+            },
+            result: cbVar,
+          },
+        });
+        steps.push({
+          [`${stepName}_notify_approvers`]: {
+            call: 'http.post',
+            args: {
+              url: notifyUrl,
+              auth: { type: 'OIDC' },
+              body: {
+                callbackUrl: `\${${cbVar}.url}`,
+                prompt: cfg.prompt,
+                approvers: cfg.approvers ?? ['oncall-approver@example.com'],
+                channel: cfg.channel ?? 'webhook',
+                input: '${input}',
+              },
+            },
+          },
+        });
+        steps.push({
+          [stepName]: {
+            call: 'events.await_callback',
+            args: {
+              callback: `\${${cbVar}}`,
+              timeout: cfg.timeoutSeconds ?? 86400,
+            },
+            result: sanitizeVarName(cfg.outputVar ?? `${varBase}_decision`),
+          },
+        });
+        break;
+      }
+
+      case 'subworkflow': {
+        const cfg = node.config;
+        const project = cloud.gcpProjectId ?? 'my-gcp-project';
+        const region = cloud.gcpRegion ?? 'us-central1';
+        steps.push({
+          [stepName]: {
+            call: 'http.post',
+            args: {
+              url: `https://workflowexecutions.googleapis.com/v1/projects/${project}/locations/${region}/workflows/${cfg.workflowName}/executions`,
+              auth: { type: 'OAuth2' },
+              body: {
+                argument: cfg.inputMapping ? JSON.stringify(cfg.inputMapping) : '${json.encode_to_string(input)}',
+              },
+            },
+            result: sanitizeVarName(cfg.outputVar ?? `${stepName}_result`),
+          },
+        });
+        break;
+      }
+
       case 'wait':
         steps.push({
           [stepName]: {

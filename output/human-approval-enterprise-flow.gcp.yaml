@@ -1,0 +1,103 @@
+main:
+  params:
+    - input
+  steps:
+    - Change_Impact_Agent_identity_context:
+        assign:
+          - Change_Impact_Agent_identity:
+              identity_type: AGENT_IDENTITY
+              spiffe_id: spiffe://my-gcp-project.svc.id.goog/ns/agents/sa/change-impact-advisor
+              service_account: agent-change-impact-advisor@my-gcp-project.iam.gserviceaccount.com
+    - Change_Impact_Agent:
+        call: http.post
+        args:
+          url: >-
+            https://us-central1-aiplatform.googleapis.com/v1/projects/my-gcp-project/locations/us-central1/reasoningEngines/change-impact-advisor:query
+          auth:
+            type: OAuth2
+            scopes:
+              - https://www.googleapis.com/auth/cloud-platform
+          headers:
+            Content-Type: application/json
+            X-Goog-Agent-Identity: ${Change_Impact_Agent_identity.spiffe_id}
+          body:
+            input:
+              prompt: Analyze blast radius and rollback readiness for change request.
+              identity_context: ${Change_Impact_Agent_identity}
+              metadata:
+                agentName: change-impact-advisor
+                prompt: Analyze blast radius and rollback readiness for change request.
+                outputVar: impactAssessment
+        result: impactAssessment
+    - High_Risk_Change:
+        switch:
+          - condition: ${input.riskTier == "high"}
+            steps:
+              - CAB_Human_Approval_create_callback:
+                  call: events.create_callback_endpoint
+                  args:
+                    http_callback_method: POST
+                  result: CAB_Human_Approval_callback
+              - CAB_Human_Approval_notify_approvers:
+                  call: http.post
+                  args:
+                    url: https://approvals.internal.example.com/api/requests
+                    auth:
+                      type: OIDC
+                    body:
+                      callbackUrl: ${CAB_Human_Approval_callback.url}
+                      prompt: Approve production change deployment?
+                      approvers:
+                        - sre-lead@example.com
+                        - security-oncall@example.com
+                      channel: teams
+                      input: ${input}
+              - CAB_Human_Approval:
+                  call: events.await_callback
+                  args:
+                    callback: ${CAB_Human_Approval_callback}
+                    timeout: 14400
+                  result: cabApproval
+          - condition: ${true}
+            steps:
+              - Auto_Precheck_Function:
+                  call: http.post
+                  args:
+                    url: https://us-central1-my-gcp-project.cloudfunctions.net/auto-precheck
+                    auth:
+                      type: OIDC
+                    body:
+                      input: ${input}
+                      metadata:
+                        functionName: auto-precheck
+                        method: POST
+                        outputVar: precheckResult
+                  result: precheckResult
+    - Maintenance_Window_Pause:
+        call: sys.sleep
+        args:
+          seconds: 30
+    - Rollout_Per_Region:
+        for:
+          value: region
+          in: ${input.targets}
+          steps:
+            - Trigger_Regional_Deploy_API:
+                call: http.request
+                args:
+                  url: https://deploy.internal.example.com/v1/rollout
+                  method: POST
+                result: rolloutResp
+    - Post-Deploy_Verification:
+        call: http.post
+        args:
+          url: >-
+            https://workflowexecutions.googleapis.com/v1/projects/my-gcp-project/locations/us-central1/workflows/smoke-test-verification/executions
+          auth:
+            type: OAuth2
+          body:
+            argument: ${json.encode_to_string(input)}
+        result: verificationReport
+    - Change_Completed:
+        assign:
+          - Change_Completed: ${input}

@@ -85,8 +85,19 @@ const KIND_ALIASES: Record<string, NodeKind> = {
   try: 'try_catch',
   exception_handler: 'try_catch',
   wait: 'wait',
+  pause: 'wait',
   delay: 'wait',
   sleep: 'wait',
+  human_approval: 'human_approval',
+  'human-in-the-loop': 'human_approval',
+  human_in_the_loop: 'human_approval',
+  hitl: 'human_approval',
+  approval: 'human_approval',
+  manual_approval: 'human_approval',
+  subworkflow: 'subworkflow',
+  'sub-workflow': 'subworkflow',
+  child_workflow: 'subworkflow',
+  call_workflow: 'subworkflow',
   transform: 'transform',
   compose: 'transform',
   assign: 'transform',
@@ -142,6 +153,10 @@ function buildNodeConfig(
         triggerType: (data.triggerType as 'http' | 'manual' | 'schedule' | 'event') ?? 'http',
         method: (data.method as string) ?? 'POST',
         path: data.path as string | undefined,
+        scheduleCron: data.scheduleCron as string | undefined,
+        intervalCount: typeof data.intervalCount === 'number' ? data.intervalCount : undefined,
+        intervalUnit: data.intervalUnit as 'Second' | 'Minute' | 'Hour' | 'Day' | undefined,
+        inputSchema: data.inputSchema as Record<string, unknown> | undefined,
         auth,
       };
     case 'agent':
@@ -217,9 +232,12 @@ function buildNodeConfig(
       const nested = inlineNodes.length > 0 ? convertNodesAndEdges(inlineNodes, inlineEdges, workflowAuth, depth + 1) : { nodes: childNodes, edges: childEdges };
       return {
         kind: 'loop',
+        loopType: (data.loopType as 'foreach' | 'until' | 'while') ?? (data.conditionExpression ? 'until' : 'foreach'),
         itemsExpression: String(data.itemsExpression ?? data.items ?? '$.items'),
+        conditionExpression: data.conditionExpression as string | undefined,
         itemVar: String(data.itemVar ?? 'item'),
         maxConcurrency: typeof data.maxConcurrency === 'number' ? data.maxConcurrency : undefined,
+        maxIterations: typeof data.maxIterations === 'number' ? data.maxIterations : undefined,
         bodyNodes: nested.nodes,
         bodyEdges: nested.edges,
       };
@@ -289,10 +307,36 @@ function buildNodeConfig(
         errorVar: typeof data.errorVar === 'string' ? data.errorVar : 'err',
       };
     }
+    case 'human_approval':
+      return {
+        kind: 'human_approval',
+        prompt: String(data.prompt ?? 'Human approval required before continuing workflow.'),
+        approvers: Array.isArray(data.approvers)
+          ? data.approvers.map(String)
+          : typeof data.approvers === 'string'
+            ? data.approvers.split(',').map((s) => s.trim()).filter(Boolean)
+            : undefined,
+        channel: (data.channel as 'email' | 'slack' | 'teams' | 'webhook') ?? 'webhook',
+        callbackUrl: data.callbackUrl ? assertSafeUrl(String(data.callbackUrl), 'HITL callback URL') : undefined,
+        timeoutSeconds: typeof data.timeoutSeconds === 'number' ? data.timeoutSeconds : 86400,
+        outputVar: (data.outputVar as string) ?? sanitizeId(label, 'approval') + '_decision',
+        auth,
+      };
+    case 'subworkflow':
+      return {
+        kind: 'subworkflow',
+        workflowName: String(data.workflowName ?? data.targetWorkflow ?? sanitizeId(label, 'child_workflow')),
+        workflowId: data.workflowId as string | undefined,
+        inputMapping: data.inputMapping ?? data.input,
+        waitForCompletion: data.waitForCompletion !== false,
+        outputVar: (data.outputVar as string) ?? sanitizeId(label, 'subworkflow') + '_result',
+        auth,
+      };
     case 'wait':
       return {
         kind: 'wait',
         seconds: Number(data.seconds ?? data.delaySeconds ?? 10),
+        reason: data.reason as string | undefined,
       };
     case 'transform':
       return {
@@ -524,15 +568,21 @@ function summarizeNode(node: IRNode): string {
     case 'switch':
       return `${node.config.expression} (${node.config.cases.length} cases)`;
     case 'loop':
-      return `For each in ${node.config.itemsExpression}`;
+      return node.config.loopType === 'until' || node.config.loopType === 'while'
+        ? `${node.config.loopType}: ${node.config.conditionExpression ?? 'condition'}`
+        : `For each in ${node.config.itemsExpression}`;
     case 'parallel':
       return `${node.config.branches.length} parallel branches`;
     case 'sequence':
       return `${node.config.nodes.length} sequential steps`;
     case 'try_catch':
       return `Try (${node.config.tryNodes.length}) / Catch (${node.config.catchNodes.length})`;
+    case 'human_approval':
+      return `HITL (${node.config.channel ?? 'webhook'}): ${node.config.approvers?.join(', ') || 'manual review'}`;
+    case 'subworkflow':
+      return `Sub-workflow: ${node.config.workflowName}`;
     case 'wait':
-      return `Sleep ${node.config.seconds}s`;
+      return `Pause ${node.config.seconds}s`;
     case 'transform':
       return node.config.outputVar ? `-> ${node.config.outputVar}` : 'Transform payload';
     case 'trigger':

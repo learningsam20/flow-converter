@@ -95,7 +95,9 @@ export type NodeKind =
   | 'parallel'      // Concurrent multi-branch fan-out/fan-in
   | 'sequence'      // Explicit sequential stage container
   | 'try_catch'     // Structured Try / Catch / Finally error-handling scope
-  | 'wait'          // Delay / sleep duration
+  | 'human_approval'// Human-in-the-Loop (HITL) callback/approval gate
+  | 'subworkflow'   // Nested / child workflow invocation
+  | 'wait'          // Pause / delay / sleep duration
   | 'transform'     // Data mapping / variable assignment / compose
   | 'end';          // Explicit success / failure / return terminal state
 ```
@@ -176,6 +178,8 @@ Supports Kubernetes-style Argo Workflows (`kind: Workflow` or `kind: WorkflowTem
 | **Parallel Fan-Out** | Parallel sibling actions sharing the same `runAfter` predecessor (or `Scope` branches), converged by a join action whose `runAfter` lists all branches | `Type: "Parallel"`, `Branches: [{ StartAt, States }, ...]`, `Next` | `parallel: { branches: [{ branch_1: { steps: [...] } }, ...] }` |
 | **Sequential Stage** | Chained actions wired sequentially via `runAfter` (or grouped in a sequential `Scope`) | Sequential `Next` state chain | Ordered `steps` list |
 | **Try / Catch / Finally** | `Scope` (`Try`) + error handler (`runAfter: { Try: ["Failed", "TimedOut"] }`) + cleanup (`runAfter: { Try: [...], Catch: [...] }`) | `Parallel` Try scope with `Catch: [{ ErrorEquals, ResultPath, Next }]` + converging `Finally` state | `try: { steps }, retry: ..., except: { as: err, steps }` |
+| **Human in the Loop (HITL)** | `type: "HttpWebhook"` (`listCallbackUrl()` pause & resume) | `Task` with `.waitForTaskToken` (`$$.Task.Token`) | `events.create_callback_endpoint` + `events.await_callback` |
+| **Sub-Workflow Call** | `type: "Workflow"` (child Logic App) | `Task` (`arn:aws:states:::states:startExecution.sync:2`) | `http.post` to `workflowexecutions.googleapis.com` |
 | **Retry & Timeout Policy** | Action `retryPolicy` (`exponential`/`fixed`, `count`, `interval`) & `limit.timeout` (`PT<n>S`) | Task/Map/Parallel `Retry: [{ ErrorEquals, IntervalSeconds, MaxAttempts, BackoffRate }]` & `TimeoutSeconds` | `try` + `retry` (`max_retries`, `backoff`) & `args.timeout` |
 | **Error / Catch Edges** | Action `runAfter: { prev: ["Failed", "TimedOut"] }` | State `Catch: [{ ErrorEquals: ["States.ALL"], Next }]` | `try` / `except` wrapper around failing step |
 | **Wait / Delay** | `type: "Wait"`, `inputs: { interval: { count, unit } }` | `Type: "Wait"`, `Seconds: <n>` | `call: sys.sleep`, `args: { seconds: <n> }` |

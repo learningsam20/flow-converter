@@ -717,6 +717,9 @@ button {
 .wf-node-icon.icon-tool { background-color: rgba(245, 158, 11, 0.16); color: #fbbf24; }
 .wf-node-icon.icon-http { background-color: rgba(56, 189, 248, 0.16); color: #38bdf8; }
 .wf-node-icon.icon-try_catch { background-color: rgba(244, 63, 94, 0.16); color: #fb7185; }
+.wf-node-icon.icon-human_approval { background-color: rgba(236, 72, 153, 0.18); color: #f472b6; }
+.wf-node-icon.icon-subworkflow { background-color: rgba(99, 102, 241, 0.18); color: #a5b4fc; }
+.wf-node-icon.icon-wait { background-color: rgba(148, 163, 184, 0.2); color: #cbd5e1; }
 .wf-node-icon.icon-condition,
 .wf-node-icon.icon-switch { background-color: rgba(168, 85, 247, 0.16); color: #c084fc; }
 

@@ -1,0 +1,145 @@
+{
+  "Comment": "Demonstrates Start, Agent Call, Tool Call, API Call, If/Else, Loop, Parallel, Sequential, Human-in-the-Loop, Pause, Sub-Workflow, and Stop",
+  "StartAt": "Change_Impact_Agent_AgentCore_Identity",
+  "States": {
+    "Change_Impact_Agent_AgentCore_Identity": {
+      "Type": "Task",
+      "Comment": "Acquire scoped Workload Access Token via Amazon Bedrock AgentCore Identity",
+      "Resource": "arn:aws:states:::aws-sdk:bedrockagentcore:getWorkloadAccessToken",
+      "Parameters": {
+        "WorkloadName": "change-advisor-wi"
+      },
+      "ResultPath": "$.agentIdentityToken",
+      "Next": "Change_Impact_Agent"
+    },
+    "Change_Impact_Agent": {
+      "Type": "Task",
+      "Comment": "Invoke Bedrock AgentCore Hosted Agent (change-impact-advisor) | metadata={\"agentName\":\"change-impact-advisor\",\"prompt\":\"Analyze blast radius and rollback readiness for change request.\",\"outputVar\":\"impactAssessment\"}",
+      "Resource": "arn:aws:states:::aws-sdk:bedrockagentcore:invokeAgentRuntime",
+      "Parameters": {
+        "AgentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/change-impact-advisor",
+        "RuntimeSessionId.$": "$.sessionId",
+        "Payload": {
+          "prompt": "Analyze blast radius and rollback readiness for change request.",
+          "workloadAccessToken.$": "$.agentIdentityToken.WorkloadAccessToken"
+        },
+        "Metadata": {
+          "agentName": "change-impact-advisor",
+          "prompt": "Analyze blast radius and rollback readiness for change request.",
+          "outputVar": "impactAssessment"
+        }
+      },
+      "ResultPath": "$.impactAssessment",
+      "Next": "High_Risk_Change"
+    },
+    "High_Risk_Change": {
+      "Type": "Choice",
+      "Comment": "$.riskTier == 'high'",
+      "Choices": [
+        {
+          "Variable": "$.riskTier",
+          "StringEquals": "high",
+          "Next": "CAB_Human_Approval"
+        }
+      ],
+      "Default": "Auto_Precheck_Function"
+    },
+    "CAB_Human_Approval": {
+      "Type": "Task",
+      "Comment": "Human-in-the-Loop approval (teams) | metadata={\"prompt\":\"Approve production change deployment?\",\"approvers\":[\"sre-lead@example.com\",\"security-oncall@example.com\"],\"channel\":\"teams\",\"outputVar\":\"cabApproval\"}",
+      "Resource": "arn:aws:states:::sqs:sendMessage.waitForTaskToken",
+      "Parameters": {
+        "QueueUrl": "https://sqs.us-east-1.amazonaws.com/123456789012/CAB_Human_Approval-approvals",
+        "MessageBody": {
+          "TaskToken.$": "$$.Task.Token",
+          "prompt": "Approve production change deployment?",
+          "approvers": [
+            "sre-lead@example.com",
+            "security-oncall@example.com"
+          ],
+          "channel": "teams",
+          "input.$": "$"
+        }
+      },
+      "TimeoutSeconds": 14400,
+      "ResultPath": "$.cabApproval",
+      "Next": "Maintenance_Window_Pause"
+    },
+    "Auto_Precheck_Function": {
+      "Type": "Task",
+      "Comment": "Invoke AWS Lambda function (auto-precheck) | metadata={\"functionName\":\"auto-precheck\",\"method\":\"POST\",\"outputVar\":\"precheckResult\"}",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:auto-precheck",
+        "Payload": {
+          "input.$": "$",
+          "metadata": {
+            "functionName": "auto-precheck",
+            "method": "POST",
+            "outputVar": "precheckResult"
+          }
+        }
+      },
+      "ResultPath": "$.precheckResult",
+      "Next": "Maintenance_Window_Pause"
+    },
+    "Maintenance_Window_Pause": {
+      "Type": "Wait",
+      "Seconds": 30,
+      "Next": "Rollout_Per_Region"
+    },
+    "Rollout_Per_Region": {
+      "Type": "Map",
+      "ItemsPath": "$.targets",
+      "MaxConcurrency": 2,
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "Trigger_Regional_Deploy_API",
+        "States": {
+          "Trigger_Regional_Deploy_API": {
+            "Type": "Task",
+            "Comment": "HTTP POST https://deploy.internal.example.com/v1/rollout | metadata={\"method\":\"POST\",\"url\":\"https://deploy.internal.example.com/v1/rollout\",\"outputVar\":\"rolloutResp\"}",
+            "Resource": "arn:aws:states:::http:invoke",
+            "Parameters": {
+              "ApiEndpoint": "https://deploy.internal.example.com/v1/rollout",
+              "Method": "POST",
+              "Metadata": {
+                "method": "POST",
+                "url": "https://deploy.internal.example.com/v1/rollout",
+                "outputVar": "rolloutResp"
+              },
+              "Authentication": {
+                "ConnectionArn": "arn:aws:events:us-east-1:123456789012:connection/Trigger_Regional_Deploy_API-connection"
+              }
+            },
+            "ResultPath": "$.rolloutResp",
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.Rollout_Per_Region_results",
+      "Next": "Post-Deploy_Verification"
+    },
+    "Post-Deploy_Verification": {
+      "Type": "Task",
+      "Comment": "Invoke child Step Function (smoke-test-verification) | metadata={\"workflowName\":\"smoke-test-verification\",\"waitForCompletion\":true,\"outputVar\":\"verificationReport\"}",
+      "Resource": "arn:aws:states:::states:startExecution.sync:2",
+      "Parameters": {
+        "StateMachineArn": "arn:aws:states:us-east-1:123456789012:stateMachine:smoke-test-verification",
+        "Input": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.verificationReport",
+      "Next": "Change_Completed"
+    },
+    "Change_Completed": {
+      "Type": "Pass",
+      "Result": {},
+      "ResultPath": "$.Change_Completed",
+      "End": true
+    }
+  }
+}

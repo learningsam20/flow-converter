@@ -42,9 +42,11 @@ Its core engine is packaged as a standalone, zero-filesystem npm library (**[`fl
 | **HTTP Call** | `type: "Http"` | `arn:aws:states:::http:invoke` (EventBridge `ConnectionArn`) | `call: http.request` |
 | **Sequential / Parallel** | Chained `runAfter` / `Scope` branches | Sequential `Next` / `Parallel` state | Ordered `steps` / `parallel` block |
 | **Condition / Switch** | `If` / `Switch` | `Choice` | `switch` |
-| **Loop** | `Foreach` | `Map` (`INLINE`) | `for` |
+| **Loop (`foreach` / `until`)** | `Foreach` / `Until` | `Map` (`INLINE`) / `Choice` loop | `for` |
+| **Human in the Loop (HITL)** | `HttpWebhook` (`listCallbackUrl()`) | `.waitForTaskToken` (`$$.Task.Token`) | `events.create_callback_endpoint` + `await_callback` |
+| **Sub-Workflow Call** | `Workflow` action | `states:startExecution.sync:2` | Cloud Workflows Executions API |
 | **Retry / Timeout / Catch** | `retryPolicy` / `limit.timeout` / `Scope` + `Failed,TimedOut` | `Retry` / `TimeoutSeconds` / `Catch` | `try` / `retry` / `except` / `timeout` |
-| **Wait / Transform / End** | `Wait` / `Compose` / `Response` & `Terminate` | `Wait` / `Pass` / `Succeed` & `Fail` | `sys.sleep` / `assign` / `return` & `raise` |
+| **Start / Pause / Stop** | `Request` or `Recurrence` / `Wait` / `Response` & `Terminate` | `StartAt` / `Wait` / `Succeed` & `Fail` | `main` / `sys.sleep` / `return` & `raise` |
 
 ---
 

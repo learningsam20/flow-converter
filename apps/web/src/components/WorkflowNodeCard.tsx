@@ -8,12 +8,15 @@ import {
   GitBranch,
   Globe,
   ListOrdered,
+  PauseCircle,
   Play,
   RefreshCw,
   Repeat,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  UserCheck,
+  Workflow,
   Zap,
 } from 'lucide-react';
 import type { VisualNodeData } from '../api/client';
@@ -40,8 +43,12 @@ function KindIcon({ kind }: { kind: string }) {
       return <ListOrdered {...props} />;
     case 'try_catch':
       return <ShieldAlert {...props} />;
+    case 'human_approval':
+      return <UserCheck {...props} />;
+    case 'subworkflow':
+      return <Workflow {...props} />;
     case 'wait':
-      return <Clock {...props} />;
+      return <PauseCircle {...props} />;
     case 'end':
       return <CheckCircle2 {...props} />;
     default:

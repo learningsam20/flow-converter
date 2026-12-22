@@ -4,7 +4,9 @@ import { containsStringToken } from '../security.js';
 
 const AZURE_ACTION_TYPES = new Set([
   'Http',
+  'HttpWebhook',
   'Function',
+  'Workflow',
   'If',
   'Switch',
   'Foreach',
@@ -121,9 +123,12 @@ export function validateAzureLogicApp(data: Record<string, unknown>): Validation
         inspectActionMap((action.actions as Record<string, Record<string, unknown>>) ?? {}, `${scopeLabel}.${name}.actions`);
         const elseActions = (action.else as Record<string, unknown> | undefined)?.actions as Record<string, Record<string, unknown>> | undefined;
         if (elseActions) inspectActionMap(elseActions, `${scopeLabel}.${name}.else`);
-      } else if (type === 'Foreach' || type === 'Scope') {
+      } else if (type === 'Foreach' || type === 'Until' || type === 'Scope') {
         if (type === 'Foreach' && !action.foreach) {
           actionErrors.push(`${scopeLabel}.${name}: Foreach action missing foreach expression.`);
+        }
+        if (type === 'Until' && !action.expression) {
+          actionErrors.push(`${scopeLabel}.${name}: Until action missing expression.`);
         }
         inspectActionMap((action.actions as Record<string, Record<string, unknown>>) ?? {}, `${scopeLabel}.${name}.actions`);
       } else if (type === 'Switch') {

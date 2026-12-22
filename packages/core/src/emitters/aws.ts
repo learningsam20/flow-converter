@@ -461,6 +461,38 @@ function emitSubgraph(
       case 'loop': {
         const cfg = node.config;
         const inner = emitSubgraph(cfg.bodyNodes, cfg.bodyEdges, cloud, warnings, false, depth + 1);
+
+        if (cfg.loopType === 'until' || cfg.loopType === 'while') {
+          // Represent condition-controlled loop using Choice state looping back to body branch
+          const bodyStateName = `${stateName}_Body`;
+          const checkStateName = `${stateName}_Condition`;
+          const varPath = cfg.conditionExpression?.startsWith('$')
+            ? cfg.conditionExpression
+            : `$.${(cfg.conditionExpression ?? 'loopDone').replace(/^@/, '')}`;
+          const exitTarget = defaultNextState ?? `${stateName}_Complete`;
+          if (!defaultNextState) {
+            states[exitTarget] = { Type: 'Succeed' };
+          }
+          states[stateName] = {
+            Type: 'Pass',
+            Comment: `Initialize ${cfg.loopType} loop`,
+            Next: bodyStateName,
+          };
+          states[bodyStateName] = {
+            Type: 'Parallel',
+            Branches: [inner],
+            ResultPath: `$.${stateName}_iteration`,
+            Next: checkStateName,
+          };
+          states[checkStateName] = {
+            Type: 'Choice',
+            Comment: cfg.conditionExpression ?? 'Loop condition check',
+            Choices: [{ Variable: varPath, BooleanEquals: true, Next: exitTarget }],
+            Default: bodyStateName,
+          };
+          break;
+        }
+
         const itemsPath = cfg.itemsExpression.startsWith('$')
           ? cfg.itemsExpression
           : `$.${cfg.itemsExpression.replace(/^@/, '')}`;
@@ -566,6 +598,54 @@ function emitSubgraph(
             ...transitionFields(defaultNextState),
           };
         }
+        break;
+      }
+
+      case 'human_approval': {
+        const cfg = node.config;
+        const region = cloud.awsRegion ?? 'us-east-1';
+        const account = cloud.awsAccountId ?? '123456789012';
+        states[stateName] = {
+          Type: 'Task',
+          Comment: buildComment(`Human-in-the-Loop approval (${cfg.channel ?? 'webhook'})`, node.metadata),
+          Resource: 'arn:aws:states:::sqs:sendMessage.waitForTaskToken',
+          Parameters: {
+            QueueUrl: cfg.callbackUrl ?? `https://sqs.${region}.amazonaws.com/${account}/${stateName}-approvals`,
+            MessageBody: {
+              'TaskToken.$': '$$.Task.Token',
+              prompt: cfg.prompt,
+              approvers: cfg.approvers ?? ['oncall-approver@example.com'],
+              channel: cfg.channel ?? 'webhook',
+              'input.$': '$',
+            },
+          },
+          TimeoutSeconds: cfg.timeoutSeconds ?? 86400,
+          ...(catchRules ? { Catch: catchRules } : {}),
+          ResultPath: `$.${sanitizeId(cfg.outputVar ?? `${stateName}_decision`)}`,
+          ...transitionFields(defaultNextState),
+        };
+        break;
+      }
+
+      case 'subworkflow': {
+        const cfg = node.config;
+        const region = cloud.awsRegion ?? 'us-east-1';
+        const account = cloud.awsAccountId ?? '123456789012';
+        states[stateName] = {
+          Type: 'Task',
+          Comment: buildComment(`Invoke child Step Function (${cfg.workflowName})`, node.metadata),
+          Resource:
+            cfg.waitForCompletion === false
+              ? 'arn:aws:states:::states:startExecution'
+              : 'arn:aws:states:::states:startExecution.sync:2',
+          Parameters: {
+            StateMachineArn: cfg.workflowId ?? `arn:aws:states:${region}:${account}:stateMachine:${cfg.workflowName}`,
+            Input: cfg.inputMapping ?? { 'input.$': '$' },
+          },
+          ...(catchRules ? { Catch: catchRules } : {}),
+          ResultPath: `$.${sanitizeId(cfg.outputVar ?? `${stateName}_result`)}`,
+          ...transitionFields(defaultNextState),
+        };
         break;
       }
 

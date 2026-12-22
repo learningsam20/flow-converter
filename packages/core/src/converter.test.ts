@@ -428,3 +428,81 @@ test('performance: converts a 500-node DAG cleanly in O(V+E) time', () => {
   assert.equal(Object.keys(result.outputObject.States as object).length, 499);
   assert.ok(elapsedMs < 1500, `Expected <1500ms for 500-node conversion, took ${elapsedMs.toFixed(1)}ms`);
 });
+
+test('supports human_approval (HITL), pause alias, until loop, subworkflow, and schedule trigger across Azure, AWS, and GCP', () => {
+  const hitlFlow = JSON.stringify({
+    name: 'HitlAndSubworkflow',
+    nodes: [
+      {
+        id: 't1',
+        type: 'start',
+        data: { label: 'Nightly Cron', triggerType: 'schedule', intervalCount: 1, intervalUnit: 'Day' },
+      },
+      {
+        id: 'h1',
+        type: 'human_approval',
+        data: {
+          label: 'Finance Approval',
+          prompt: 'Approve payout batch?',
+          approvers: ['cfo@example.com'],
+          channel: 'teams',
+          timeoutSeconds: 3600,
+        },
+      },
+      {
+        id: 'p1',
+        type: 'pause',
+        data: { label: 'Cooldown Pause', seconds: 45 },
+      },
+      {
+        id: 'u1',
+        type: 'loop',
+        data: {
+          label: 'Poll Until Settled',
+          loopType: 'until',
+          conditionExpression: '$.settled',
+          maxIterations: 12,
+          nodes: [{ id: 'poll_fn', type: 'tool', data: { label: 'Poll Status', functionName: 'poll-status' } }],
+          edges: [],
+        },
+      },
+      {
+        id: 'sub1',
+        type: 'subworkflow',
+        data: { label: 'Archive Batch', workflowName: 'archive-payouts' },
+      },
+      { id: 'end1', type: 'stop', data: { label: 'Done', status: 'Succeeded' } },
+    ],
+    edges: [
+      { id: 'e1', source: 't1', target: 'h1' },
+      { id: 'e2', source: 'h1', target: 'p1' },
+      { id: 'e3', source: 'p1', target: 'u1' },
+      { id: 'e4', source: 'u1', target: 'sub1' },
+      { id: 'e5', source: 'sub1', target: 'end1' },
+    ],
+  });
+
+  const az = convertWorkflow(hitlFlow, { targetCloud: 'azure', outputFormat: 'json' });
+  assert.equal(az.validation.valid, true);
+  const azTriggers = az.outputObject.triggers as Record<string, Record<string, unknown>>;
+  assert.equal(azTriggers.Nightly_Cron.type, 'Recurrence');
+  const azActions = az.outputObject.actions as Record<string, Record<string, unknown>>;
+  assert.equal(azActions.Finance_Approval.type, 'HttpWebhook');
+  assert.equal(azActions.Cooldown_Pause.type, 'Wait');
+  assert.equal(azActions.Poll_Until_Settled.type, 'Until');
+  assert.equal(azActions.Archive_Batch.type, 'Workflow');
+
+  const aws = convertWorkflow(hitlFlow, { targetCloud: 'aws', outputFormat: 'json' });
+  assert.equal(aws.validation.valid, true);
+  const awsStates = aws.outputObject.States as Record<string, Record<string, unknown>>;
+  assert.equal(awsStates.Finance_Approval.Resource, 'arn:aws:states:::sqs:sendMessage.waitForTaskToken');
+  assert.equal(awsStates.Cooldown_Pause.Type, 'Wait');
+  assert.equal(awsStates.Poll_Until_Settled_Condition.Type, 'Choice');
+  assert.equal(awsStates.Archive_Batch.Resource, 'arn:aws:states:::states:startExecution.sync:2');
+
+  const gcp = convertWorkflow(hitlFlow, { targetCloud: 'gcp', outputFormat: 'yaml' });
+  assert.equal(gcp.validation.valid, true);
+  assert.ok(gcp.outputContent.includes('events.create_callback_endpoint'));
+  assert.ok(gcp.outputContent.includes('events.await_callback'));
+  assert.ok(gcp.outputContent.includes('workflowexecutions.googleapis.com'));
+});

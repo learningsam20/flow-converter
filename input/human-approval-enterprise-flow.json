@@ -1,0 +1,143 @@
+{
+  "name": "EnterpriseChangeApprovalFlow",
+  "description": "Demonstrates Start, Agent Call, Tool Call, API Call, If/Else, Loop, Parallel, Sequential, Human-in-the-Loop, Pause, Sub-Workflow, and Stop",
+  "nodes": [
+    {
+      "id": "start_1",
+      "type": "start",
+      "position": { "x": 300, "y": 20 },
+      "data": {
+        "label": "Change Request Trigger",
+        "triggerType": "http",
+        "method": "POST",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "changeId": { "type": "string" },
+            "riskTier": { "type": "string" },
+            "targets": { "type": "array" }
+          }
+        }
+      }
+    },
+    {
+      "id": "agent_1",
+      "type": "agent",
+      "position": { "x": 300, "y": 140 },
+      "data": {
+        "label": "Change Impact Agent",
+        "agentName": "change-impact-advisor",
+        "prompt": "Analyze blast radius and rollback readiness for change request.",
+        "outputVar": "impactAssessment",
+        "auth": {
+          "mode": "agent_identity",
+          "blueprintId": "bp-change-01",
+          "agentIdentityId": "agent-change-advisor",
+          "fmiPath": "agents/ops/change-advisor",
+          "workloadIdentityName": "change-advisor-wi"
+        }
+      }
+    },
+    {
+      "id": "cond_1",
+      "type": "if",
+      "position": { "x": 300, "y": 270 },
+      "data": {
+        "label": "High Risk Change?",
+        "expression": "$.riskTier == 'high'",
+        "left": "$.riskTier",
+        "operator": "eq",
+        "right": "high"
+      }
+    },
+    {
+      "id": "hitl_1",
+      "type": "human_approval",
+      "position": { "x": 110, "y": 400 },
+      "data": {
+        "label": "CAB Human Approval",
+        "prompt": "Approve production change deployment?",
+        "approvers": ["sre-lead@example.com", "security-oncall@example.com"],
+        "channel": "teams",
+        "timeoutSeconds": 14400,
+        "outputVar": "cabApproval"
+      }
+    },
+    {
+      "id": "tool_fast",
+      "type": "tool",
+      "position": { "x": 490, "y": 400 },
+      "data": {
+        "label": "Auto Precheck Function",
+        "functionName": "auto-precheck",
+        "method": "POST",
+        "outputVar": "precheckResult"
+      }
+    },
+    {
+      "id": "pause_1",
+      "type": "pause",
+      "position": { "x": 300, "y": 530 },
+      "data": {
+        "label": "Maintenance Window Pause",
+        "seconds": 30,
+        "reason": "Wait for telemetry window stabilization"
+      }
+    },
+    {
+      "id": "loop_1",
+      "type": "loop",
+      "position": { "x": 300, "y": 660 },
+      "data": {
+        "label": "Rollout Per Region",
+        "itemsExpression": "$.targets",
+        "itemVar": "region",
+        "maxConcurrency": 2,
+        "nodes": [
+          {
+            "id": "api_rollout",
+            "type": "http",
+            "data": {
+              "label": "Trigger Regional Deploy API",
+              "method": "POST",
+              "url": "https://deploy.internal.example.com/v1/rollout",
+              "outputVar": "rolloutResp"
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "id": "sub_1",
+      "type": "subworkflow",
+      "position": { "x": 300, "y": 790 },
+      "data": {
+        "label": "Post-Deploy Verification",
+        "workflowName": "smoke-test-verification",
+        "waitForCompletion": true,
+        "outputVar": "verificationReport"
+      }
+    },
+    {
+      "id": "stop_1",
+      "type": "stop",
+      "position": { "x": 300, "y": 920 },
+      "data": {
+        "label": "Change Completed",
+        "status": "Succeeded"
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "start_1", "target": "agent_1" },
+    { "id": "e2", "source": "agent_1", "target": "cond_1" },
+    { "id": "e3", "source": "cond_1", "target": "hitl_1", "sourceHandle": "true", "label": "true" },
+    { "id": "e4", "source": "cond_1", "target": "tool_fast", "sourceHandle": "false", "label": "false" },
+    { "id": "e5", "source": "hitl_1", "target": "pause_1" },
+    { "id": "e6", "source": "tool_fast", "target": "pause_1" },
+    { "id": "e7", "source": "pause_1", "target": "loop_1" },
+    { "id": "e8", "source": "loop_1", "target": "sub_1" },
+    { "id": "e9", "source": "sub_1", "target": "stop_1" }
+  ]
+}

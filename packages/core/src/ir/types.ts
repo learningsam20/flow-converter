@@ -13,6 +13,8 @@ export type NodeKind =
   | 'parallel'
   | 'sequence'
   | 'try_catch'
+  | 'human_approval'
+  | 'subworkflow'
   | 'wait'
   | 'transform'
   | 'end';
@@ -86,6 +88,10 @@ export interface TriggerConfig {
   triggerType?: 'http' | 'manual' | 'schedule' | 'event';
   method?: string;
   path?: string;
+  scheduleCron?: string;
+  intervalCount?: number;
+  intervalUnit?: 'Second' | 'Minute' | 'Hour' | 'Day';
+  inputSchema?: Record<string, unknown>;
   auth?: AuthConfig;
 }
 
@@ -160,9 +166,12 @@ export interface SwitchConfig {
 
 export interface LoopConfig {
   kind: 'loop';
+  loopType?: 'foreach' | 'until' | 'while';
   itemsExpression: string;
+  conditionExpression?: string;
   itemVar?: string;
   maxConcurrency?: number;
+  maxIterations?: number;
   bodyNodes: IRNode[];
   bodyEdges: IREdge[];
 }
@@ -197,9 +206,31 @@ export interface TryCatchConfig {
   errorVar?: string;
 }
 
+export interface HumanApprovalConfig {
+  kind: 'human_approval';
+  prompt: string;
+  approvers?: string[];
+  channel?: 'email' | 'slack' | 'teams' | 'webhook';
+  callbackUrl?: string;
+  timeoutSeconds?: number;
+  outputVar?: string;
+  auth?: AuthConfig;
+}
+
+export interface SubworkflowConfig {
+  kind: 'subworkflow';
+  workflowName: string;
+  workflowId?: string;
+  inputMapping?: unknown;
+  waitForCompletion?: boolean;
+  outputVar?: string;
+  auth?: AuthConfig;
+}
+
 export interface WaitConfig {
   kind: 'wait';
   seconds: number;
+  reason?: string;
 }
 
 export interface TransformConfig {
@@ -228,6 +259,8 @@ export type NodeConfig =
   | ParallelConfig
   | SequenceConfig
   | TryCatchConfig
+  | HumanApprovalConfig
+  | SubworkflowConfig
   | WaitConfig
   | TransformConfig
   | EndConfig;

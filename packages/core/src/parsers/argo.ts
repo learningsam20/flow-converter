@@ -179,13 +179,25 @@ function extractArgoAuth(
 
 function classifyLeafTemplate(template: ArgoTemplate): NodeKind {
   if (template.http) return 'http';
-  if (template.suspend) return 'wait';
 
   const ann = template.metadata?.annotations ?? {};
   const lbl = template.metadata?.labels ?? {};
   const explicit = (ann['flowconverter.io/kind'] ?? lbl['flowconverter.io/kind'] ?? '').toLowerCase();
-  if (explicit === 'agent' || explicit === 'tool' || explicit === 'http' || explicit === 'transform' || explicit === 'wait') {
+  if (
+    explicit === 'agent' ||
+    explicit === 'tool' ||
+    explicit === 'http' ||
+    explicit === 'transform' ||
+    explicit === 'wait' ||
+    explicit === 'human_approval' ||
+    explicit === 'subworkflow'
+  ) {
     return explicit;
+  }
+
+  if (template.suspend) {
+    // Argo suspend without duration is a manual human approval gate!
+    return !template.suspend.duration ? 'human_approval' : 'wait';
   }
 
   const nameLower = template.name.toLowerCase();
@@ -257,6 +269,44 @@ function buildLeafNode(
         body,
         timeoutSeconds: errorPolicy?.timeoutSeconds,
         outputVar: `${id}_response`,
+        auth,
+      },
+    };
+  }
+
+  if (kind === 'human_approval') {
+    const approversRaw = ann['flowconverter.io/approvers'];
+    return {
+      id,
+      label,
+      kind: 'human_approval',
+      errorPolicy,
+      metadata: nodeMeta,
+      config: {
+        kind: 'human_approval',
+        prompt: ann['flowconverter.io/prompt'] ?? String(paramObj.prompt ?? `Approve step "${label}"`),
+        approvers: approversRaw ? approversRaw.split(',').map((s) => s.trim()).filter(Boolean) : undefined,
+        channel: (ann['flowconverter.io/channel'] as 'email' | 'slack' | 'teams' | 'webhook') ?? 'webhook',
+        timeoutSeconds: errorPolicy?.timeoutSeconds ?? 86400,
+        outputVar: `${id}_decision`,
+        auth,
+      },
+    };
+  }
+
+  if (kind === 'subworkflow') {
+    return {
+      id,
+      label,
+      kind: 'subworkflow',
+      errorPolicy,
+      metadata: nodeMeta,
+      config: {
+        kind: 'subworkflow',
+        workflowName: ann['flowconverter.io/subworkflow'] ?? template.name,
+        inputMapping: Object.keys(paramObj).length ? paramObj : undefined,
+        waitForCompletion: true,
+        outputVar: `${id}_result`,
         auth,
       },
     };
@@ -755,8 +805,12 @@ function argoSubtitle(node: IRNode): string {
       return `${node.config.nodes.length} sequential steps`;
     case 'try_catch':
       return `Try (${node.config.tryNodes.length}) / Catch (${node.config.catchNodes.length})`;
+    case 'human_approval':
+      return `HITL approval (${node.config.channel ?? 'webhook'})`;
+    case 'subworkflow':
+      return `Sub-workflow: ${node.config.workflowName}`;
     case 'wait':
-      return `suspend: ${node.config.seconds}s`;
+      return `Pause (${node.config.seconds}s)`;
     case 'trigger':
       return `Entrypoint trigger`;
     case 'end':

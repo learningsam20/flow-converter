@@ -1,0 +1,260 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "defaultValue": {},
+      "type": "Object"
+    },
+    "azureTenantId": {
+      "type": "String",
+      "defaultValue": "<YOUR_AZURE_TENANT_ID>"
+    },
+    "agentBlueprintClientId": {
+      "type": "String",
+      "defaultValue": "<YOUR_AGENT_IDENTITY_BLUEPRINT_APP_ID>"
+    }
+  },
+  "triggers": {
+    "Change_Request_Trigger": {
+      "type": "Request",
+      "kind": "Http",
+      "inputs": {
+        "method": "POST",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "changeId": {
+              "type": "string"
+            },
+            "riskTier": {
+              "type": "string"
+            },
+            "targets": {
+              "type": "array"
+            }
+          }
+        }
+      }
+    }
+  },
+  "actions": {
+    "Change_Impact_Agent_Acquire_Entra_Agent_ID_Token": {
+      "type": "Http",
+      "inputs": {
+        "method": "POST",
+        "uri": "https://login.microsoftonline.com/@{parameters('azureTenantId')}/oauth2/v2.0/token",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=client_credentials&client_id=bp-change-01&client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer&fmi_path=agents/ops/change-advisor&scope=https://ai.azure.com/.default",
+        "authentication": {
+          "type": "ManagedServiceIdentity",
+          "audience": "api://AzureADTokenExchange"
+        }
+      },
+      "runAfter": {},
+      "metadata": {
+        "identityPattern": "Microsoft Entra Agent ID fmi_path",
+        "blueprintId": "bp-change-01",
+        "agentIdentityId": "agent-change-advisor"
+      }
+    },
+    "Change_Impact_Agent": {
+      "type": "Http",
+      "inputs": {
+        "method": "POST",
+        "uri": "https://my-foundry-account.services.ai.azure.com/api/projects/my-foundry-project/agents/change-impact-advisor/endpoint/protocols/openai/responses?api-version=v1",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer @{body('Change_Impact_Agent_Acquire_Entra_Agent_ID_Token')?['access_token']}",
+          "x-ms-agent-identity": "agent-change-advisor",
+          "x-ms-agent-blueprint-id": "bp-change-01"
+        },
+        "body": {
+          "input": "Analyze blast radius and rollback readiness for change request."
+        }
+      },
+      "runAfter": {
+        "Change_Impact_Agent_Acquire_Entra_Agent_ID_Token": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "agentName": "change-impact-advisor",
+        "prompt": "Analyze blast radius and rollback readiness for change request.",
+        "outputVar": "impactAssessment",
+        "cloudTarget": "Microsoft Foundry Hosted Agent",
+        "identityMode": "agent_identity"
+      }
+    },
+    "High_Risk_Change": {
+      "type": "If",
+      "expression": {
+        "equals": [
+          "@triggerBody()?['riskTier']",
+          "high"
+        ]
+      },
+      "actions": {
+        "CAB_Human_Approval": {
+          "type": "HttpWebhook",
+          "inputs": {
+            "subscribe": {
+              "method": "POST",
+              "uri": "https://approvals.internal.example.com/api/requests",
+              "body": {
+                "callbackUrl": "@{listCallbackUrl()}",
+                "prompt": "Approve production change deployment?",
+                "approvers": [
+                  "sre-lead@example.com",
+                  "security-oncall@example.com"
+                ],
+                "channel": "teams",
+                "payload": "@triggerBody()"
+              }
+            },
+            "unsubscribe": {
+              "method": "DELETE",
+              "uri": "https://approvals.internal.example.com/api/requests/cancel"
+            }
+          },
+          "limit": {
+            "timeout": "PT14400S"
+          },
+          "runAfter": {},
+          "metadata": {
+            "prompt": "Approve production change deployment?",
+            "approvers": [
+              "sre-lead@example.com",
+              "security-oncall@example.com"
+            ],
+            "channel": "teams",
+            "outputVar": "cabApproval",
+            "constructType": "HumanInTheLoop"
+          }
+        }
+      },
+      "else": {
+        "actions": {
+          "Auto_Precheck_Function": {
+            "type": "Function",
+            "inputs": {
+              "function": {
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group/providers/Microsoft.Web/sites/my-function-app/functions/auto-precheck"
+              },
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "body": "@triggerBody()"
+            },
+            "runAfter": {},
+            "metadata": {
+              "functionName": "auto-precheck",
+              "method": "POST",
+              "outputVar": "precheckResult"
+            }
+          }
+        }
+      },
+      "runAfter": {
+        "Change_Impact_Agent": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "expression": "$.riskTier == 'high'",
+        "left": "$.riskTier",
+        "operator": "eq",
+        "right": "high"
+      }
+    },
+    "Maintenance_Window_Pause": {
+      "type": "Wait",
+      "inputs": {
+        "interval": {
+          "count": 30,
+          "unit": "Second"
+        }
+      },
+      "runAfter": {
+        "High_Risk_Change": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "seconds": 30,
+        "reason": "Wait for telemetry window stabilization"
+      }
+    },
+    "Rollout_Per_Region": {
+      "type": "Foreach",
+      "foreach": "@triggerBody()?['targets']",
+      "actions": {
+        "Trigger_Regional_Deploy_API": {
+          "type": "Http",
+          "inputs": {
+            "method": "POST",
+            "uri": "https://deploy.internal.example.com/v1/rollout"
+          },
+          "runAfter": {},
+          "metadata": {
+            "method": "POST",
+            "url": "https://deploy.internal.example.com/v1/rollout",
+            "outputVar": "rolloutResp"
+          }
+        }
+      },
+      "runtimeConfiguration": {
+        "concurrency": {
+          "repetitions": 2
+        }
+      },
+      "runAfter": {
+        "Maintenance_Window_Pause": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "itemsExpression": "$.targets",
+        "itemVar": "region",
+        "maxConcurrency": 2
+      }
+    },
+    "Post-Deploy_Verification": {
+      "type": "Workflow",
+      "inputs": {
+        "host": {
+          "workflow": {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group/providers/Microsoft.Logic/workflows/smoke-test-verification"
+          }
+        },
+        "body": "@triggerBody()"
+      },
+      "runAfter": {
+        "Rollout_Per_Region": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "workflowName": "smoke-test-verification",
+        "waitForCompletion": true,
+        "outputVar": "verificationReport"
+      }
+    },
+    "Change_Completed": {
+      "type": "Compose",
+      "inputs": "@triggerBody()",
+      "runAfter": {
+        "Post-Deploy_Verification": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "status": "Succeeded"
+      }
+    }
+  },
+  "outputs": {}
+}

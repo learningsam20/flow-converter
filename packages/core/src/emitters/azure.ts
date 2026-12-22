@@ -199,22 +199,34 @@ export function emitAzureLogicApp(ir: WorkflowIR): {
     ? sanitizeId(triggerNode.label, 'When_a_HTTP_request_is_received')
     : 'When_a_HTTP_request_is_received';
 
-  const triggers: Record<string, unknown> = {
-    [triggerName]: {
-      type: 'Request',
-      kind: 'Http',
-      inputs: {
-        method: triggerNode?.config.kind === 'trigger' ? triggerNode.config.method ?? 'POST' : 'POST',
-        schema: {
-          type: 'object',
-          properties: {
-            input: { type: 'object' },
-            items: { type: 'array' },
+  const triggerCfg = triggerNode?.config.kind === 'trigger' ? triggerNode.config : undefined;
+  const triggers: Record<string, unknown> =
+    triggerCfg?.triggerType === 'schedule'
+      ? {
+          [triggerName]: {
+            type: 'Recurrence',
+            recurrence: {
+              frequency: triggerCfg.intervalUnit ?? 'Minute',
+              interval: triggerCfg.intervalCount ?? 5,
+            },
           },
-        },
-      },
-    },
-  };
+        }
+      : {
+          [triggerName]: {
+            type: 'Request',
+            kind: 'Http',
+            inputs: {
+              method: triggerCfg?.method ?? 'POST',
+              schema: triggerCfg?.inputSchema ?? {
+                type: 'object',
+                properties: {
+                  input: { type: 'object' },
+                  items: { type: 'array' },
+                },
+              },
+            },
+          },
+        };
 
   const parameters: Record<string, unknown> = {
     $connections: { defaultValue: {}, type: 'Object' },
@@ -523,6 +535,21 @@ export function emitAzureLogicApp(ir: WorkflowIR): {
         const loopActions: Record<string, LogicAppAction> = {};
         emitInnerSequence(cfg.bodyNodes, cfg.bodyEdges, loopActions, depth + 1);
 
+        if (cfg.loopType === 'until' || cfg.loopType === 'while') {
+          const expr = cfg.conditionExpression ?? "@equals(variables('done'), true)";
+          targetActionsMap[actionName] = {
+            type: 'Until',
+            expression: expr.startsWith('@') ? expr : `@equals(triggerBody()?['${expr.replace(/^\$\.?/, '')}'], true)`,
+            limit: {
+              count: cfg.maxIterations ?? 60,
+              timeout: 'PT1H',
+            },
+            actions: loopActions,
+            runAfter,
+          };
+          return attachMeta(actionName);
+        }
+
         const rawItems = cfg.itemsExpression;
         const foreachExpr = rawItems.startsWith('@')
           ? rawItems
@@ -636,6 +663,61 @@ export function emitAzureLogicApp(ir: WorkflowIR): {
           metadata: { scopeRole: 'TryCatchJoin' },
         };
         return `${actionName}_Continue`;
+      }
+
+      case 'human_approval': {
+        const cfg = node.config;
+        const approvalUri = cfg.callbackUrl ?? 'https://approvals.internal.example.com/api/requests';
+        targetActionsMap[actionName] = {
+          type: 'HttpWebhook',
+          inputs: {
+            subscribe: {
+              method: 'POST',
+              uri: approvalUri,
+              body: {
+                callbackUrl: '@{listCallbackUrl()}',
+                prompt: cfg.prompt,
+                approvers: cfg.approvers ?? ['oncall-approver@example.com'],
+                channel: cfg.channel ?? 'webhook',
+                payload: '@triggerBody()',
+              },
+            },
+            unsubscribe: {
+              method: 'DELETE',
+              uri: `${approvalUri}/cancel`,
+            },
+          },
+          limit: {
+            timeout: `PT${Math.max(60, Math.round(cfg.timeoutSeconds ?? 86400))}S`,
+          },
+          runAfter,
+          metadata: {
+            constructType: 'HumanInTheLoop',
+            channel: cfg.channel ?? 'webhook',
+          },
+        };
+        return attachMeta(actionName);
+      }
+
+      case 'subworkflow': {
+        const cfg = node.config;
+        const sub = cloud.azureSubscriptionId ?? '00000000-0000-0000-0000-000000000000';
+        const rg = cloud.azureResourceGroup ?? 'my-resource-group';
+        targetActionsMap[actionName] = {
+          type: 'Workflow',
+          inputs: {
+            host: {
+              workflow: {
+                id:
+                  cfg.workflowId ??
+                  `/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.Logic/workflows/${cfg.workflowName}`,
+              },
+            },
+            body: cfg.inputMapping ?? '@triggerBody()',
+          },
+          runAfter,
+        };
+        return attachMeta(actionName);
       }
 
       case 'wait':

@@ -69,6 +69,20 @@ export function parseLogicAppToVisualGraph(data: Record<string, unknown>, title 
         const fnId = String(((inputs.function as Record<string, unknown>)?.id) ?? '');
         subtitle = fnId.split('/').pop() || 'Azure Function';
         authBadge = 'ARM Auth';
+      } else if (actionType === 'HttpWebhook') {
+        kind = 'human_approval';
+        badge = 'HITL · HttpWebhook';
+        const sub = (inputs.subscribe as Record<string, unknown>) ?? {};
+        subtitle = String((sub.body as Record<string, unknown> | undefined)?.prompt ?? sub.uri ?? 'Await approval callback');
+      } else if (actionType === 'Workflow') {
+        kind = 'subworkflow';
+        badge = 'Sub-Workflow';
+        const wfId = String((((inputs.host as Record<string, unknown>)?.workflow as Record<string, unknown>)?.id) ?? '');
+        subtitle = wfId.split('/').pop() || 'Child Logic App';
+      } else if (actionType === 'Until') {
+        kind = 'loop';
+        badge = 'Until Loop';
+        subtitle = String(action.expression ?? 'Condition loop');
       } else if (actionType === 'Http') {
         const uri = String(inputs.uri ?? '');
         const auth = inputs.authentication as Record<string, unknown> | undefined;
@@ -186,7 +200,7 @@ export function parseLogicAppToVisualGraph(data: Record<string, unknown>, title 
         if (Object.keys(elseActions).length > 0) {
           walkActions(elseActions, [nodeId], `${nodeId}_false`);
         }
-      } else if (actionType === 'Foreach' || actionType === 'Scope') {
+      } else if (actionType === 'Foreach' || actionType === 'Until' || actionType === 'Scope') {
         const inner = (action.actions as Record<string, Record<string, unknown>>) ?? {};
         if (Object.keys(inner).length > 0) {
           walkActions(inner, [nodeId], `${nodeId}_inner`);
@@ -291,6 +305,18 @@ export function parseStepFunctionToVisualGraph(data: Record<string, unknown>, ti
           authBadge = (params.Payload as Record<string, unknown> | undefined)?.['workloadAccessToken.$']
             ? 'Workload Identity'
             : 'IAM Role';
+        } else if (resource.includes('waitForTaskToken')) {
+          kind = 'human_approval';
+          badge = 'HITL · waitForTaskToken';
+          const body = (params.MessageBody as Record<string, unknown>) ?? {};
+          subtitle = String(body.prompt ?? 'Await human task token');
+          authBadge = 'IAM + Task Token';
+        } else if (resource.includes('states:startExecution')) {
+          kind = 'subworkflow';
+          badge = 'Sub-Workflow';
+          const smArn = String(params.StateMachineArn ?? '');
+          subtitle = smArn.split(':').pop() || 'Child State Machine';
+          authBadge = 'IAM Role';
         } else if (resource.includes('lambda:invoke')) {
           kind = 'tool';
           badge = 'AWS Lambda';
@@ -476,6 +502,16 @@ export function parseGcpWorkflowToVisualGraph(data: Record<string, unknown>, tit
           kind = 'wait';
           badge = 'sys.sleep';
           subtitle = `${args.seconds ?? 10}s`;
+        } else if (body.call === 'events.create_callback_endpoint' || body.call === 'events.await_callback') {
+          kind = 'human_approval';
+          badge = body.call === 'events.await_callback' ? 'HITL · await_callback' : 'HITL · create_callback';
+          subtitle = body.call === 'events.await_callback' ? `Timeout: ${args.timeout ?? 86400}s` : 'Generate callback URL';
+        } else if (url.includes('workflowexecutions.googleapis.com')) {
+          kind = 'subworkflow';
+          badge = 'Sub-Workflow';
+          const m = url.match(/workflows\/([^/]+)/);
+          subtitle = m ? `Workflow: ${m[1]}` : 'Child Cloud Workflow';
+          authBadge = 'OAuth2';
         } else if (url.includes('aiplatform.googleapis.com') || url.includes('reasoningEngines')) {
           kind = 'agent';
           badge = 'Gemini Agent Runtime';
