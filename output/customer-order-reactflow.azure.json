@@ -1,0 +1,193 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "defaultValue": {},
+      "type": "Object"
+    },
+    "azureTenantId": {
+      "type": "String",
+      "defaultValue": "<YOUR_AZURE_TENANT_ID>"
+    },
+    "agentBlueprintClientId": {
+      "type": "String",
+      "defaultValue": "<YOUR_AGENT_IDENTITY_BLUEPRINT_APP_ID>"
+    }
+  },
+  "triggers": {
+    "Order_Received_Webhook": {
+      "type": "Request",
+      "kind": "Http",
+      "inputs": {
+        "method": "POST",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "object"
+            },
+            "items": {
+              "type": "array"
+            }
+          }
+        }
+      }
+    }
+  },
+  "actions": {
+    "Fetch_Customer_Profile": {
+      "type": "Http",
+      "inputs": {
+        "method": "GET",
+        "uri": "https://crm.internal.example.com/api/v1/customers/profile",
+        "headers": {
+          "Accept": "application/json"
+        },
+        "authentication": {
+          "type": "ActiveDirectoryOAuth",
+          "tenant": "@parameters('azureTenantId')",
+          "audience": "https://crm.internal.example.com",
+          "clientId": "@parameters('agentBlueprintClientId')",
+          "credentialType": "ManagedServiceIdentity"
+        }
+      },
+      "runAfter": {}
+    },
+    "Fraud_Risk_Agent_Acquire_Entra_Agent_ID_Token": {
+      "type": "Http",
+      "inputs": {
+        "method": "POST",
+        "uri": "https://login.microsoftonline.com/@{parameters('azureTenantId')}/oauth2/v2.0/token",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=client_credentials&client_id=b8c9d0e1-0000-4000-a000-000000000001&client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer&fmi_path=agents/commerce/fraud-risk-01&scope=https://ai.azure.com/.default https://www.googleapis.com/auth/cloud-platform",
+        "authentication": {
+          "type": "ManagedServiceIdentity",
+          "audience": "api://AzureADTokenExchange"
+        }
+      },
+      "runAfter": {
+        "Fetch_Customer_Profile": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "identityPattern": "Microsoft Entra Agent ID fmi_path",
+        "blueprintId": "b8c9d0e1-0000-4000-a000-000000000001",
+        "agentIdentityId": "agent-fraud-risk-01"
+      }
+    },
+    "Fraud_Risk_Agent": {
+      "type": "Http",
+      "inputs": {
+        "method": "POST",
+        "uri": "https://enterprise-foundry.services.ai.azure.com/api/projects/commerce-agents/agents/fraud-risk-evaluator/endpoint/protocols/openai/responses?api-version=v1",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer @{body('Fraud_Risk_Agent_Acquire_Entra_Agent_ID_Token')?['access_token']}",
+          "x-ms-agent-identity": "agent-fraud-risk-01",
+          "x-ms-agent-blueprint-id": "b8c9d0e1-0000-4000-a000-000000000001"
+        },
+        "body": {
+          "input": "Evaluate transaction risk using customer history and cart signals."
+        }
+      },
+      "runAfter": {
+        "Fraud_Risk_Agent_Acquire_Entra_Agent_ID_Token": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "cloudTarget": "Microsoft Foundry Hosted Agent",
+        "identityMode": "agent_identity"
+      }
+    },
+    "Risk_Score_Threshold": {
+      "type": "If",
+      "expression": {
+        "greater": [
+          "@triggerBody()?['riskScore']",
+          75
+        ]
+      },
+      "actions": {
+        "Hold_Flag_Order": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/orders-prod-rg/providers/Microsoft.Web/sites/orders-functions/functions/hold-suspicious-order"
+            },
+            "method": "POST",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "@triggerBody()"
+          },
+          "runAfter": {}
+        }
+      },
+      "else": {
+        "actions": {
+          "Reserve_Inventory": {
+            "type": "Function",
+            "inputs": {
+              "function": {
+                "id": "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/orders-prod-rg/providers/Microsoft.Web/sites/orders-functions/functions/reserve-warehouse-stock"
+              },
+              "method": "POST",
+              "headers": {
+                "Content-Type": "application/json"
+              },
+              "body": "@triggerBody()"
+            },
+            "runAfter": {}
+          }
+        }
+      },
+      "runAfter": {
+        "Fraud_Risk_Agent": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Notify_Fulfillment_Channels": {
+      "type": "Foreach",
+      "foreach": "@triggerBody()?['channels']",
+      "actions": {
+        "Dispatch_Channel_Webhook": {
+          "type": "Http",
+          "inputs": {
+            "method": "POST",
+            "uri": "https://notify.internal.example.com/dispatch"
+          },
+          "runAfter": {}
+        }
+      },
+      "runtimeConfiguration": {
+        "concurrency": {
+          "repetitions": 4
+        }
+      },
+      "runAfter": {
+        "Risk_Score_Threshold": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Order_Orchestrated": {
+      "type": "Response",
+      "inputs": {
+        "statusCode": 200,
+        "body": "@{body()}"
+      },
+      "runAfter": {
+        "Notify_Fulfillment_Channels": [
+          "Succeeded"
+        ]
+      }
+    }
+  },
+  "outputs": {}
+}

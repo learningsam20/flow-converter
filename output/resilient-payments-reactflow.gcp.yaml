@@ -1,0 +1,136 @@
+main:
+  params:
+    - input
+  steps:
+    - Normalize_Currency:
+        assign:
+          - currency: USD
+    - Verify_Merchant_Account_try:
+        try:
+          steps:
+            - Verify_Merchant_Account:
+                call: http.post
+                args:
+                  url: https://us-central1-my-gcp-project.cloudfunctions.net/verify-merchant
+                  auth:
+                    type: OIDC
+                  timeout: 15
+                  body:
+                    input: ${input}
+                    metadata:
+                      functionName: verify-merchant
+                result: Verify_Merchant_Account_result
+        retry:
+          predicate: ${http.default_retry_predicate}
+          max_retries: 3
+          backoff:
+            initial_delay: 2
+            max_delay: 60
+            multiplier: 2
+    - Parallel_Compliance_Agent_Check_Ledger_Balance:
+        parallel:
+          branches:
+            - Compliance_Agent:
+                steps:
+                  - Compliance_Agent_try:
+                      try:
+                        steps:
+                          - Compliance_Agent_identity_context:
+                              assign:
+                                - Compliance_Agent_identity:
+                                    identity_type: AGENT_IDENTITY
+                                    spiffe_id: spiffe://my-gcp-project.svc.id.goog/ns/agents/sa/aml-compliance-agent
+                                    service_account: agent-aml-compliance-agent@my-gcp-project.iam.gserviceaccount.com
+                          - Compliance_Agent:
+                              call: http.post
+                              args:
+                                url: >-
+                                  https://us-central1-aiplatform.googleapis.com/v1/projects/my-gcp-project/locations/us-central1/reasoningEngines/aml-compliance-agent:query
+                                auth:
+                                  type: OAuth2
+                                  scopes:
+                                    - https://www.googleapis.com/auth/cloud-platform
+                                headers:
+                                  Content-Type: application/json
+                                  X-Goog-Agent-Identity: ${Compliance_Agent_identity.spiffe_id}
+                                timeout: 45
+                                body:
+                                  input:
+                                    prompt: Check AML & sanctions rules for payment
+                                    identity_context: ${Compliance_Agent_identity}
+                                    metadata:
+                                      agentName: aml-compliance-agent
+                                      prompt: Check AML & sanctions rules for payment
+                              result: Compliance_Agent_result
+                      retry:
+                        predicate: ${http.default_retry_predicate}
+                        max_retries: 2
+                        backoff:
+                          initial_delay: 5
+                          max_delay: 60
+                          multiplier: 2
+            - Check_Ledger_Balance:
+                steps:
+                  - Check_Ledger_Balance_try:
+                      try:
+                        steps:
+                          - Check_Ledger_Balance:
+                              call: http.request
+                              args:
+                                url: https://ledger.internal.example.com/v1/balance
+                                method: GET
+                                timeout: 20
+                              result: Check_Ledger_Balance_response
+                      retry:
+                        predicate: ${http.default_retry_predicate}
+                        max_retries: 4
+                        backoff:
+                          initial_delay: 3
+                          max_delay: 60
+                          multiplier: 2
+    - Protected_Settlement:
+        try:
+          steps:
+            - Execute_Settlement:
+                call: http.post
+                args:
+                  url: https://us-central1-my-gcp-project.cloudfunctions.net/execute-settlement
+                  auth:
+                    type: OIDC
+                  body:
+                    input: ${input}
+                    metadata:
+                      functionName: execute-settlement
+                result: Execute_Settlement_result
+        retry:
+          predicate: ${http.default_retry_predicate}
+          max_retries: 2
+          backoff:
+            initial_delay: 5
+            max_delay: 60
+            multiplier: 2
+        except:
+          as: err
+          steps:
+            - Reverse_Hold_Alert:
+                call: http.request
+                args:
+                  url: https://ledger.internal.example.com/v1/compensate
+                  method: POST
+                result: Reverse_Hold_Alert_response
+    - Write_Audit_Trail:
+        call: http.post
+        args:
+          url: https://us-central1-my-gcp-project.cloudfunctions.net/write-payment-audit
+          auth:
+            type: OIDC
+          body:
+            input: ${input}
+            metadata:
+              functionName: write-payment-audit
+        result: Write_Audit_Trail_result
+    - Settlement_Succeeded:
+        return: ${input}
+    - Escalate_Dead_Letter:
+        raise:
+          message: Unrecoverable exception during settlement

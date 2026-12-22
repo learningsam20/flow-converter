@@ -1,0 +1,86 @@
+Comment: Automated P1 incident triage with OBO agent identity and escalation
+StartAt: fetch-alert-payload
+States:
+  fetch-alert-payload:
+    Type: Task
+    Comment: HTTP GET https://observability.internal.example.com/api/alerts/active
+    Resource: arn:aws:states:::http:invoke
+    Parameters:
+      ApiEndpoint: https://observability.internal.example.com/api/alerts/active
+      Method: GET
+      Authentication:
+        ConnectionArn: arn:aws:events:us-west-2:123456789012:connection/fetch-alert-payload-connection
+    ResultPath: $.fetch-alert-payload_response
+    Next: triage-root-cause_AgentCore_Identity
+  triage-root-cause_AgentCore_Identity:
+    Type: Task
+    Comment: Retrieve user-delegated OAuth2 token from Amazon Bedrock AgentCore Token Vault
+    Resource: arn:aws:states:::aws-sdk:bedrockagentcore:getResourceOauth2Token
+    Parameters:
+      WorkloadIdentityToken.$: $.workloadAccessToken
+      ResourceCredentialProviderName: pagerduty-okta-obo
+      Scopes:
+        - incidents.read
+        - services.read
+        - logs.query
+      Oauth2Flow: USER_FEDERATION
+      SessionUri.$: $.sessionId
+    ResultPath: $.agentIdentityToken
+    Next: triage-root-cause
+  triage-root-cause:
+    Type: Task
+    Comment: Invoke Bedrock AgentCore Hosted Agent (sre-incident-copilot)
+    Resource: arn:aws:states:::aws-sdk:bedrockagentcore:invokeAgentRuntime
+    Parameters:
+      AgentRuntimeArn: arn:aws:bedrock-agentcore:us-west-2:123456789012:runtime/sre-incident-copilot
+      RuntimeSessionId.$: $.sessionId
+      Payload:
+        prompt: Correlate alert logs, trace anomalies, and propose mitigation.
+        workloadAccessToken.$: $.agentIdentityToken.WorkloadAccessToken
+    ResultPath: $.triage-root-cause_result
+    Next: cool-down-wait
+  cool-down-wait:
+    Type: Wait
+    Seconds: 30
+    Next: ForEach_run-remediation-items
+  ForEach_run-remediation-items:
+    Type: Map
+    ItemsPath: $.["restart-canary","drain-unhealthy-az"]
+    ItemProcessor:
+      ProcessorConfig:
+        Mode: INLINE
+      StartAt: run-remediation-items
+      States:
+        run-remediation-items:
+          Type: Task
+          Comment: Invoke AWS Lambda function (run-k8s-remediation)
+          Resource: arn:aws:states:::lambda:invoke
+          Parameters:
+            FunctionName: arn:aws:lambda:us-west-2:123456789012:function:run-k8s-remediation
+            Payload:
+              args: []
+          ResultPath: $.run-remediation-items_result
+          End: true
+    ResultPath: $.ForEach_run-remediation-items_results
+    Next: When_page-oncall
+  When_page-oncall:
+    Type: Choice
+    Comment: '{{tasks.triage-root-cause.outputs.severity}} == P1'
+    Choices:
+      - Variable: $.conditionResult
+        BooleanEquals: true
+        Next: page-oncall
+    Default: Workflow_Complete
+  page-oncall:
+    Type: Task
+    Comment: HTTP POST https://events.pagerduty.com/v2/enqueue
+    Resource: arn:aws:states:::http:invoke
+    Parameters:
+      ApiEndpoint: https://events.pagerduty.com/v2/enqueue
+      Method: POST
+      Authentication:
+        ConnectionArn: arn:aws:events:us-west-2:123456789012:connection/page-oncall-connection
+    ResultPath: $.page-oncall_response
+    Next: Workflow_Complete
+  Workflow_Complete:
+    Type: Succeed

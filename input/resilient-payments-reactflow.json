@@ -1,0 +1,143 @@
+{
+  "name": "ResilientPaymentOrchestration",
+  "description": "Demonstrates sequential stages, implicit parallel fan-out/fan-in, retry/timeout policies, try/catch/finally exception handling, and error-branch routing",
+  "nodes": [
+    {
+      "id": "trigger",
+      "type": "trigger",
+      "position": { "x": 280, "y": 20 },
+      "data": { "label": "Payment Request", "method": "POST" }
+    },
+    {
+      "id": "seq_validate",
+      "type": "sequence",
+      "position": { "x": 280, "y": 140 },
+      "data": {
+        "label": "Sequential Validation",
+        "nodes": [
+          {
+            "id": "s1",
+            "type": "transform",
+            "data": {
+              "label": "Normalize Currency",
+              "outputVar": "normalizedPayment",
+              "assignments": { "currency": "USD" }
+            }
+          },
+          {
+            "id": "s2",
+            "type": "tool",
+            "data": {
+              "label": "Verify Merchant Account",
+              "functionName": "verify-merchant",
+              "retry": { "maxAttempts": 3, "intervalSeconds": 2, "backoffRate": 2 },
+              "timeoutSeconds": 15
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "id": "risk_agent",
+      "type": "agent",
+      "position": { "x": 120, "y": 280 },
+      "data": {
+        "label": "Compliance Agent",
+        "agentName": "aml-compliance-agent",
+        "prompt": "Check AML & sanctions rules for payment",
+        "retry": { "maxAttempts": 2, "intervalSeconds": 5 },
+        "timeoutSeconds": 45,
+        "auth": {
+          "mode": "agent_identity",
+          "blueprintId": "bp-aml-01",
+          "agentIdentityId": "agent-aml-01",
+          "fmiPath": "agents/payments/aml-01",
+          "workloadIdentityName": "aml-compliance-wi"
+        }
+      }
+    },
+    {
+      "id": "balance_http",
+      "type": "http",
+      "position": { "x": 440, "y": 280 },
+      "data": {
+        "label": "Check Ledger Balance",
+        "method": "GET",
+        "url": "https://ledger.internal.example.com/v1/balance",
+        "retry": { "maxAttempts": 4, "intervalSeconds": 3, "backoffRate": 2 },
+        "timeoutSeconds": 20
+      }
+    },
+    {
+      "id": "try_settlement",
+      "type": "try_catch",
+      "position": { "x": 280, "y": 420 },
+      "data": {
+        "label": "Protected Settlement",
+        "errorEquals": ["States.TaskFailed", "States.Timeout"],
+        "retry": { "maxAttempts": 2, "intervalSeconds": 5 },
+        "try": {
+          "nodes": [
+            {
+              "id": "debit_fn",
+              "type": "tool",
+              "data": { "label": "Execute Settlement", "functionName": "execute-settlement" }
+            }
+          ],
+          "edges": []
+        },
+        "catch": {
+          "nodes": [
+            {
+              "id": "compensate_http",
+              "type": "http",
+              "data": {
+                "label": "Reverse Hold & Alert",
+                "method": "POST",
+                "url": "https://ledger.internal.example.com/v1/compensate"
+              }
+            }
+          ],
+          "edges": []
+        },
+        "finally": {
+          "nodes": [
+            {
+              "id": "audit_fn",
+              "type": "tool",
+              "data": { "label": "Write Audit Trail", "functionName": "write-payment-audit" }
+            }
+          ],
+          "edges": []
+        }
+      }
+    },
+    {
+      "id": "done",
+      "type": "end",
+      "position": { "x": 160, "y": 560 },
+      "data": { "label": "Settlement Succeeded", "status": "Succeeded" }
+    },
+    {
+      "id": "dead_letter",
+      "type": "end",
+      "position": { "x": 420, "y": 560 },
+      "data": {
+        "label": "Escalate Dead Letter",
+        "status": "Failed",
+        "error": "SettlementFailure",
+        "cause": "Unrecoverable exception during settlement"
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "trigger", "target": "seq_validate" },
+    { "id": "e2", "source": "seq_validate", "target": "risk_agent" },
+    { "id": "e3", "source": "seq_validate", "target": "balance_http" },
+    { "id": "e4", "source": "risk_agent", "target": "try_settlement" },
+    { "id": "e5", "source": "balance_http", "target": "try_settlement" },
+    { "id": "e6", "source": "try_settlement", "target": "done" },
+    { "id": "e7", "source": "try_settlement", "target": "dead_letter", "sourceHandle": "error", "label": "error" }
+  ]
+}

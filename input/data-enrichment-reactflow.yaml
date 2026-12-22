@@ -1,0 +1,74 @@
+name: DataEnrichmentParallelFlow
+description: Parallel enrichment using AI Agent + external API with payload normalization
+nodes:
+  - id: start
+    type: trigger
+    position: { x: 260, y: 30 }
+    data:
+      label: Batch Ingestion Trigger
+      method: POST
+  - id: fanout
+    type: parallel
+    position: { x: 260, y: 170 }
+    data:
+      label: Parallel Enrichment
+      branches:
+        - name: semantic_enrichment
+          nodes:
+            - id: enrich_agent
+              type: agent
+              data:
+                label: Entity Extractor Agent
+                agentName: entity-extractor
+                prompt: Extract entities and compliance tags from payload
+                auth:
+                  mode: agent_identity
+                  agentIdentityId: agent-entity-01
+                  workloadIdentityName: entity-extractor-wi
+          edges: []
+        - name: geo_lookup
+          nodes:
+            - id: geo_http
+              type: http
+              data:
+                label: GeoIP Lookup API
+                method: GET
+                url: https://geo.internal.example.com/v2/lookup
+                auth:
+                  mode: api_key
+                  secretRef: GEO_API_KEY
+          edges: []
+  - id: merge_transform
+    type: transform
+    position: { x: 260, y: 320 }
+    data:
+      label: Merge Enriched Record
+      outputVar: enrichedRecord
+      assignments:
+        status: enriched
+        source: parallel-pipeline
+  - id: persist_fn
+    type: tool
+    position: { x: 260, y: 460 }
+    data:
+      label: Persist to Warehouse
+      functionName: warehouse-upsert
+  - id: done
+    type: end
+    position: { x: 260, y: 600 }
+    data:
+      label: Enrichment Complete
+      status: Succeeded
+edges:
+  - id: e1
+    source: start
+    target: fanout
+  - id: e2
+    source: fanout
+    target: merge_transform
+  - id: e3
+    source: merge_transform
+    target: persist_fn
+  - id: e4
+    source: persist_fn
+    target: done

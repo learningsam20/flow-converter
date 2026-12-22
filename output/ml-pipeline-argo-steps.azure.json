@@ -1,0 +1,164 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "defaultValue": {},
+      "type": "Object"
+    },
+    "azureTenantId": {
+      "type": "String",
+      "defaultValue": "<YOUR_AZURE_TENANT_ID>"
+    },
+    "agentBlueprintClientId": {
+      "type": "String",
+      "defaultValue": "<YOUR_AGENT_IDENTITY_BLUEPRINT_APP_ID>"
+    }
+  },
+  "triggers": {
+    "Trigger_main-steps": {
+      "type": "Request",
+      "kind": "Http",
+      "inputs": {
+        "method": "POST",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "object"
+            },
+            "items": {
+              "type": "array"
+            }
+          }
+        }
+      }
+    }
+  },
+  "actions": {
+    "Parallel_Stage_1": {
+      "type": "Scope",
+      "actions": {
+        "fetch-sources": {
+          "type": "Scope",
+          "actions": {
+            "fetch-sources": {
+              "type": "Function",
+              "inputs": {
+                "function": {
+                  "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group/providers/Microsoft.Web/sites/my-function-app/functions/vector-doc-search"
+                },
+                "method": "POST",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "body": {
+                  "args": []
+                }
+              },
+              "runAfter": {}
+            }
+          },
+          "runAfter": {}
+        },
+        "fetch-market-feed": {
+          "type": "Scope",
+          "actions": {
+            "fetch-market-feed": {
+              "type": "Http",
+              "inputs": {
+                "method": "GET",
+                "uri": "https://market.internal.example.com/v1/snapshot"
+              },
+              "runAfter": {}
+            }
+          },
+          "runAfter": {}
+        }
+      },
+      "runAfter": {}
+    },
+    "synthesize-brief_Acquire_Entra_Agent_ID_Token": {
+      "type": "Http",
+      "inputs": {
+        "method": "POST",
+        "uri": "https://login.microsoftonline.com/@{parameters('azureTenantId')}/oauth2/v2.0/token",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=client_credentials&client_id=@{parameters('agentBlueprintClientId')}&client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer&fmi_path=agent-research-07&scope=https://ai.azure.com/.default",
+        "authentication": {
+          "type": "ManagedServiceIdentity",
+          "audience": "api://AzureADTokenExchange"
+        }
+      },
+      "runAfter": {
+        "Parallel_Stage_1": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "identityPattern": "Microsoft Entra Agent ID fmi_path",
+        "blueprintId": "configured-via-parameter",
+        "agentIdentityId": "agent-research-07"
+      }
+    },
+    "synthesize-brief": {
+      "type": "Http",
+      "inputs": {
+        "method": "POST",
+        "uri": "https://my-foundry-account.services.ai.azure.com/api/projects/my-foundry-project/agents/executive-research-agent/endpoint/protocols/openai/responses?api-version=v1",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer @{body('synthesize-brief_Acquire_Entra_Agent_ID_Token')?['access_token']}",
+          "x-ms-agent-identity": "agent-research-07"
+        },
+        "body": {
+          "input": "Synthesize executive research brief with citations."
+        }
+      },
+      "runAfter": {
+        "synthesize-brief_Acquire_Entra_Agent_ID_Token": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "cloudTarget": "Microsoft Foundry Hosted Agent",
+        "identityMode": "agent_identity"
+      }
+    },
+    "publish-brief": {
+      "type": "Function",
+      "inputs": {
+        "function": {
+          "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group/providers/Microsoft.Web/sites/my-function-app/functions/publish-brief-pdf"
+        },
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "args": []
+        }
+      },
+      "runAfter": {
+        "synthesize-brief": [
+          "Succeeded"
+        ]
+      }
+    },
+    "Workflow_Complete": {
+      "type": "Response",
+      "inputs": {
+        "statusCode": 200,
+        "body": "@{body()}"
+      },
+      "runAfter": {
+        "publish-brief": [
+          "Succeeded"
+        ]
+      }
+    }
+  },
+  "outputs": {}
+}

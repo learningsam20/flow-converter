@@ -1,0 +1,283 @@
+{
+  "Comment": "Demonstrates sequential stages, implicit parallel fan-out/fan-in, retry/timeout policies, try/catch/finally exception handling, and error-branch routing",
+  "StartAt": "Sequential_Validation",
+  "States": {
+    "Sequential_Validation": {
+      "Type": "Parallel",
+      "Comment": "Sequential stage: Sequential Validation",
+      "Branches": [
+        {
+          "StartAt": "Normalize_Currency",
+          "States": {
+            "Normalize_Currency": {
+              "Type": "Pass",
+              "Parameters": {
+                "currency": "USD"
+              },
+              "ResultPath": "$.normalizedPayment",
+              "Next": "Verify_Merchant_Account"
+            },
+            "Verify_Merchant_Account": {
+              "Type": "Task",
+              "Comment": "Invoke AWS Lambda function (verify-merchant) | metadata={\"functionName\":\"verify-merchant\"}",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:verify-merchant",
+                "Payload": {
+                  "input.$": "$",
+                  "metadata": {
+                    "functionName": "verify-merchant"
+                  }
+                }
+              },
+              "TimeoutSeconds": 15,
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "States.Timeout",
+                    "States.TaskFailed",
+                    "States.ALL"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 3,
+                  "BackoffRate": 2
+                }
+              ],
+              "ResultPath": "$.Verify_Merchant_Account_result",
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.Sequential_Validation_results",
+      "Next": "Parallel_Compliance_Agent_Check_Ledger_Balance"
+    },
+    "Parallel_Compliance_Agent_Check_Ledger_Balance": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "Compliance_Agent_AgentCore_Identity",
+          "States": {
+            "Compliance_Agent_AgentCore_Identity": {
+              "Type": "Task",
+              "Comment": "Acquire scoped Workload Access Token via Amazon Bedrock AgentCore Identity",
+              "Resource": "arn:aws:states:::aws-sdk:bedrockagentcore:getWorkloadAccessToken",
+              "Parameters": {
+                "WorkloadName": "aml-compliance-wi"
+              },
+              "ResultPath": "$.agentIdentityToken",
+              "Next": "Compliance_Agent"
+            },
+            "Compliance_Agent": {
+              "Type": "Task",
+              "Comment": "Invoke Bedrock AgentCore Hosted Agent (aml-compliance-agent) | metadata={\"agentName\":\"aml-compliance-agent\",\"prompt\":\"Check AML & sanctions rules for payment\"}",
+              "Resource": "arn:aws:states:::aws-sdk:bedrockagentcore:invokeAgentRuntime",
+              "Parameters": {
+                "AgentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/aml-compliance-agent",
+                "RuntimeSessionId.$": "$.sessionId",
+                "Payload": {
+                  "prompt": "Check AML & sanctions rules for payment",
+                  "workloadAccessToken.$": "$.agentIdentityToken.WorkloadAccessToken"
+                },
+                "Metadata": {
+                  "agentName": "aml-compliance-agent",
+                  "prompt": "Check AML & sanctions rules for payment"
+                }
+              },
+              "TimeoutSeconds": 45,
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "States.Timeout",
+                    "States.TaskFailed",
+                    "States.ALL"
+                  ],
+                  "IntervalSeconds": 5,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2
+                }
+              ],
+              "ResultPath": "$.Compliance_Agent_result",
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "Check_Ledger_Balance",
+          "States": {
+            "Check_Ledger_Balance": {
+              "Type": "Task",
+              "Comment": "HTTP GET https://ledger.internal.example.com/v1/balance | metadata={\"method\":\"GET\",\"url\":\"https://ledger.internal.example.com/v1/balance\"}",
+              "Resource": "arn:aws:states:::http:invoke",
+              "Parameters": {
+                "ApiEndpoint": "https://ledger.internal.example.com/v1/balance",
+                "Method": "GET",
+                "Metadata": {
+                  "method": "GET",
+                  "url": "https://ledger.internal.example.com/v1/balance"
+                },
+                "Authentication": {
+                  "ConnectionArn": "arn:aws:events:us-east-1:123456789012:connection/Check_Ledger_Balance-connection"
+                }
+              },
+              "TimeoutSeconds": 20,
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "States.Timeout",
+                    "States.TaskFailed",
+                    "States.ALL"
+                  ],
+                  "IntervalSeconds": 3,
+                  "MaxAttempts": 4,
+                  "BackoffRate": 2
+                }
+              ],
+              "ResultPath": "$.Check_Ledger_Balance_response",
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.Parallel_Compliance_Agent_Check_Ledger_Balance_results",
+      "Next": "Protected_Settlement_Try"
+    },
+    "Protected_Settlement_Try": {
+      "Type": "Parallel",
+      "Comment": "Try block for Protected Settlement",
+      "Branches": [
+        {
+          "StartAt": "Execute_Settlement",
+          "States": {
+            "Execute_Settlement": {
+              "Type": "Task",
+              "Comment": "Invoke AWS Lambda function (execute-settlement) | metadata={\"functionName\":\"execute-settlement\"}",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:execute-settlement",
+                "Payload": {
+                  "input.$": "$",
+                  "metadata": {
+                    "functionName": "execute-settlement"
+                  }
+                }
+              },
+              "ResultPath": "$.Execute_Settlement_result",
+              "End": true
+            }
+          }
+        }
+      ],
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.Timeout",
+            "States.TaskFailed",
+            "States.ALL"
+          ],
+          "IntervalSeconds": 5,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.TaskFailed",
+            "States.Timeout"
+          ],
+          "ResultPath": "$.errorInfo",
+          "Next": "Protected_Settlement_Catch"
+        }
+      ],
+      "ResultPath": "$.Protected_Settlement_try_result",
+      "Next": "Protected_Settlement_Finally"
+    },
+    "Protected_Settlement_Catch": {
+      "Type": "Parallel",
+      "Comment": "Catch handler for Protected Settlement",
+      "Branches": [
+        {
+          "StartAt": "Reverse_Hold_Alert",
+          "States": {
+            "Reverse_Hold_Alert": {
+              "Type": "Task",
+              "Comment": "HTTP POST https://ledger.internal.example.com/v1/compensate | metadata={\"method\":\"POST\",\"url\":\"https://ledger.internal.example.com/v1/compensate\"}",
+              "Resource": "arn:aws:states:::http:invoke",
+              "Parameters": {
+                "ApiEndpoint": "https://ledger.internal.example.com/v1/compensate",
+                "Method": "POST",
+                "Metadata": {
+                  "method": "POST",
+                  "url": "https://ledger.internal.example.com/v1/compensate"
+                },
+                "Authentication": {
+                  "ConnectionArn": "arn:aws:events:us-east-1:123456789012:connection/Reverse_Hold_Alert-connection"
+                }
+              },
+              "ResultPath": "$.Reverse_Hold_Alert_response",
+              "End": true
+            }
+          }
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.errorInfo",
+          "Next": "Escalate_Dead_Letter"
+        }
+      ],
+      "ResultPath": "$.Protected_Settlement_catch_result",
+      "Next": "Protected_Settlement_Finally"
+    },
+    "Protected_Settlement_Finally": {
+      "Type": "Parallel",
+      "Comment": "Finally cleanup for Protected Settlement",
+      "Branches": [
+        {
+          "StartAt": "Write_Audit_Trail",
+          "States": {
+            "Write_Audit_Trail": {
+              "Type": "Task",
+              "Comment": "Invoke AWS Lambda function (write-payment-audit) | metadata={\"functionName\":\"write-payment-audit\"}",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:write-payment-audit",
+                "Payload": {
+                  "input.$": "$",
+                  "metadata": {
+                    "functionName": "write-payment-audit"
+                  }
+                }
+              },
+              "ResultPath": "$.Write_Audit_Trail_result",
+              "End": true
+            }
+          }
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.errorInfo",
+          "Next": "Escalate_Dead_Letter"
+        }
+      ],
+      "ResultPath": "$.Protected_Settlement_finally_result",
+      "Next": "Settlement_Succeeded"
+    },
+    "Settlement_Succeeded": {
+      "Type": "Succeed"
+    },
+    "Escalate_Dead_Letter": {
+      "Type": "Fail",
+      "Error": "SettlementFailure",
+      "Cause": "Unrecoverable exception during settlement"
+    }
+  }
+}

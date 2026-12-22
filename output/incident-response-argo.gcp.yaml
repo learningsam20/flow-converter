@@ -1,0 +1,69 @@
+main:
+  params:
+    - input
+  steps:
+    - fetch-alert-payload:
+        call: http.request
+        args:
+          url: https://observability.internal.example.com/api/alerts/active
+          method: GET
+        result: fetch_alert_payload_response
+    - triage_root_cause_identity_context:
+        assign:
+          - triage_root_cause_identity:
+              identity_type: USER_DELEGATED_OBO
+              spiffe_id: spiffe://sre-platform-prod.svc.id.goog/ns/agents/sa/sre-incident-copilot
+              service_account: sre-workflow-sa
+              scopes:
+                - incidents.read
+                - services.read
+                - logs.query
+    - triage-root-cause:
+        call: http.post
+        args:
+          url: >-
+            https://us-central1-aiplatform.googleapis.com/v1/projects/sre-platform-prod/locations/us-central1/reasoningEngines/sre-incident-copilot:query
+          auth:
+            type: OAuth2
+            scopes:
+              - incidents.read
+              - services.read
+              - logs.query
+          headers:
+            Content-Type: application/json
+            X-Goog-Agent-Identity: ${triage_root_cause_identity.spiffe_id}
+          body:
+            input:
+              prompt: Correlate alert logs, trace anomalies, and propose mitigation.
+              identity_context: ${triage_root_cause_identity}
+        result: triage_root_cause_result
+    - cool-down-wait:
+        call: sys.sleep
+        args:
+          seconds: 30
+    - ForEach_run-remediation-items:
+        for:
+          value: item
+          in: ${["restart-canary","drain-unhealthy-az"]}
+          steps:
+            - run-remediation-items:
+                call: http.post
+                args:
+                  url: https://us-central1-sre-platform-prod.cloudfunctions.net/run-k8s-remediation
+                  auth:
+                    type: OIDC
+                  body:
+                    args: []
+                result: run_remediation_items_result
+    - When_page-oncall:
+        switch:
+          - condition: ${triage_root_cause_result.body.severity == "P1"}
+            steps:
+              - page-oncall:
+                  call: http.request
+                  args:
+                    url: https://events.pagerduty.com/v2/enqueue
+                    method: POST
+                  result: page_oncall_response
+    - Workflow_Complete:
+        return: ${input}

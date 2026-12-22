@@ -1,0 +1,308 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "defaultValue": {},
+      "type": "Object"
+    },
+    "azureTenantId": {
+      "type": "String",
+      "defaultValue": "<YOUR_AZURE_TENANT_ID>"
+    },
+    "agentBlueprintClientId": {
+      "type": "String",
+      "defaultValue": "<YOUR_AGENT_IDENTITY_BLUEPRINT_APP_ID>"
+    }
+  },
+  "triggers": {
+    "Payment_Request": {
+      "type": "Request",
+      "kind": "Http",
+      "inputs": {
+        "method": "POST",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "input": {
+              "type": "object"
+            },
+            "items": {
+              "type": "array"
+            }
+          }
+        }
+      }
+    }
+  },
+  "actions": {
+    "Sequential_Validation": {
+      "type": "Scope",
+      "actions": {
+        "Normalize_Currency": {
+          "type": "Compose",
+          "inputs": {
+            "currency": "USD"
+          },
+          "runAfter": {},
+          "metadata": {
+            "outputVar": "normalizedPayment",
+            "assignments": {
+              "currency": "USD"
+            }
+          }
+        },
+        "Verify_Merchant_Account": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group/providers/Microsoft.Web/sites/my-function-app/functions/verify-merchant"
+            },
+            "method": "POST",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "@triggerBody()",
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 3,
+              "interval": "PT2S"
+            }
+          },
+          "limit": {
+            "timeout": "PT15S"
+          },
+          "runAfter": {
+            "Normalize_Currency": [
+              "Succeeded"
+            ]
+          },
+          "metadata": {
+            "functionName": "verify-merchant"
+          }
+        }
+      },
+      "runAfter": {},
+      "metadata": {
+        "executionMode": "Sequential"
+      }
+    },
+    "Compliance_Agent_Acquire_Entra_Agent_ID_Token": {
+      "type": "Http",
+      "inputs": {
+        "method": "POST",
+        "uri": "https://login.microsoftonline.com/@{parameters('azureTenantId')}/oauth2/v2.0/token",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded"
+        },
+        "body": "grant_type=client_credentials&client_id=bp-aml-01&client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer&fmi_path=agents/payments/aml-01&scope=https://ai.azure.com/.default",
+        "authentication": {
+          "type": "ManagedServiceIdentity",
+          "audience": "api://AzureADTokenExchange"
+        }
+      },
+      "runAfter": {
+        "Sequential_Validation": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "identityPattern": "Microsoft Entra Agent ID fmi_path",
+        "blueprintId": "bp-aml-01",
+        "agentIdentityId": "agent-aml-01"
+      }
+    },
+    "Compliance_Agent": {
+      "type": "Http",
+      "inputs": {
+        "method": "POST",
+        "uri": "https://my-foundry-account.services.ai.azure.com/api/projects/my-foundry-project/agents/aml-compliance-agent/endpoint/protocols/openai/responses?api-version=v1",
+        "headers": {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer @{body('Compliance_Agent_Acquire_Entra_Agent_ID_Token')?['access_token']}",
+          "x-ms-agent-identity": "agent-aml-01",
+          "x-ms-agent-blueprint-id": "bp-aml-01"
+        },
+        "body": {
+          "input": "Check AML & sanctions rules for payment"
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 2,
+          "interval": "PT5S"
+        }
+      },
+      "limit": {
+        "timeout": "PT45S"
+      },
+      "runAfter": {
+        "Compliance_Agent_Acquire_Entra_Agent_ID_Token": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "agentName": "aml-compliance-agent",
+        "prompt": "Check AML & sanctions rules for payment",
+        "cloudTarget": "Microsoft Foundry Hosted Agent",
+        "identityMode": "agent_identity"
+      }
+    },
+    "Check_Ledger_Balance": {
+      "type": "Http",
+      "inputs": {
+        "method": "GET",
+        "uri": "https://ledger.internal.example.com/v1/balance",
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 4,
+          "interval": "PT3S"
+        }
+      },
+      "limit": {
+        "timeout": "PT20S"
+      },
+      "runAfter": {
+        "Sequential_Validation": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "method": "GET",
+        "url": "https://ledger.internal.example.com/v1/balance"
+      }
+    },
+    "Protected_Settlement_Try": {
+      "type": "Scope",
+      "actions": {
+        "Execute_Settlement": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group/providers/Microsoft.Web/sites/my-function-app/functions/execute-settlement"
+            },
+            "method": "POST",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "@triggerBody()"
+          },
+          "runAfter": {},
+          "metadata": {
+            "functionName": "execute-settlement"
+          }
+        }
+      },
+      "runAfter": {
+        "Compliance_Agent": [
+          "Succeeded"
+        ],
+        "Check_Ledger_Balance": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "scopeRole": "Try"
+      }
+    },
+    "Protected_Settlement_Catch": {
+      "type": "Scope",
+      "actions": {
+        "Reverse_Hold_Alert": {
+          "type": "Http",
+          "inputs": {
+            "method": "POST",
+            "uri": "https://ledger.internal.example.com/v1/compensate"
+          },
+          "runAfter": {},
+          "metadata": {
+            "method": "POST",
+            "url": "https://ledger.internal.example.com/v1/compensate"
+          }
+        }
+      },
+      "runAfter": {
+        "Protected_Settlement_Try": [
+          "Failed",
+          "TimedOut"
+        ]
+      },
+      "metadata": {
+        "scopeRole": "Catch"
+      }
+    },
+    "Protected_Settlement_Finally": {
+      "type": "Scope",
+      "actions": {
+        "Write_Audit_Trail": {
+          "type": "Function",
+          "inputs": {
+            "function": {
+              "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group/providers/Microsoft.Web/sites/my-function-app/functions/write-payment-audit"
+            },
+            "method": "POST",
+            "headers": {
+              "Content-Type": "application/json"
+            },
+            "body": "@triggerBody()"
+          },
+          "runAfter": {},
+          "metadata": {
+            "functionName": "write-payment-audit"
+          }
+        }
+      },
+      "runAfter": {
+        "Protected_Settlement_Try": [
+          "Succeeded",
+          "Failed",
+          "Skipped",
+          "TimedOut"
+        ],
+        "Protected_Settlement_Catch": [
+          "Succeeded",
+          "Skipped"
+        ]
+      },
+      "metadata": {
+        "scopeRole": "Finally"
+      }
+    },
+    "Settlement_Succeeded": {
+      "type": "Response",
+      "inputs": {
+        "statusCode": 200,
+        "body": "@{body()}"
+      },
+      "runAfter": {
+        "Protected_Settlement_Finally": [
+          "Succeeded"
+        ]
+      },
+      "metadata": {
+        "status": "Succeeded"
+      }
+    },
+    "Escalate_Dead_Letter": {
+      "type": "Terminate",
+      "inputs": {
+        "runStatus": "Failed",
+        "runError": {
+          "code": "SettlementFailure",
+          "message": "Unrecoverable exception during settlement"
+        }
+      },
+      "runAfter": {
+        "Protected_Settlement_Finally": [
+          "Failed",
+          "TimedOut"
+        ]
+      },
+      "metadata": {
+        "status": "Failed",
+        "error": "SettlementFailure",
+        "cause": "Unrecoverable exception during settlement"
+      }
+    }
+  },
+  "outputs": {}
+}

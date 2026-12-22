@@ -1,0 +1,87 @@
+{
+  "Comment": "Parallel enrichment using AI Agent + external API with payload normalization",
+  "StartAt": "Parallel_Enrichment",
+  "States": {
+    "Parallel_Enrichment": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "Entity_Extractor_Agent_AgentCore_Identity",
+          "States": {
+            "Entity_Extractor_Agent_AgentCore_Identity": {
+              "Type": "Task",
+              "Comment": "Acquire scoped Workload Access Token via Amazon Bedrock AgentCore Identity",
+              "Resource": "arn:aws:states:::aws-sdk:bedrockagentcore:getWorkloadAccessToken",
+              "Parameters": {
+                "WorkloadName": "entity-extractor-wi"
+              },
+              "ResultPath": "$.agentIdentityToken",
+              "Next": "Entity_Extractor_Agent"
+            },
+            "Entity_Extractor_Agent": {
+              "Type": "Task",
+              "Comment": "Invoke Bedrock AgentCore Hosted Agent (entity-extractor)",
+              "Resource": "arn:aws:states:::aws-sdk:bedrockagentcore:invokeAgentRuntime",
+              "Parameters": {
+                "AgentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/entity-extractor",
+                "RuntimeSessionId.$": "$.sessionId",
+                "Payload": {
+                  "prompt": "Extract entities and compliance tags from payload",
+                  "workloadAccessToken.$": "$.agentIdentityToken.WorkloadAccessToken"
+                }
+              },
+              "ResultPath": "$.Entity_Extractor_Agent_result",
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "GeoIP_Lookup_API",
+          "States": {
+            "GeoIP_Lookup_API": {
+              "Type": "Task",
+              "Comment": "HTTP GET https://geo.internal.example.com/v2/lookup",
+              "Resource": "arn:aws:states:::http:invoke",
+              "Parameters": {
+                "ApiEndpoint": "https://geo.internal.example.com/v2/lookup",
+                "Method": "GET",
+                "Authentication": {
+                  "ConnectionArn": "arn:aws:events:us-east-1:123456789012:connection/GeoIP_Lookup_API-connection"
+                }
+              },
+              "ResultPath": "$.GeoIP_Lookup_API_response",
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.Parallel_Enrichment_results",
+      "Next": "Merge_Enriched_Record"
+    },
+    "Merge_Enriched_Record": {
+      "Type": "Pass",
+      "Parameters": {
+        "status": "enriched",
+        "source": "parallel-pipeline"
+      },
+      "ResultPath": "$.enrichedRecord",
+      "Next": "Persist_to_Warehouse"
+    },
+    "Persist_to_Warehouse": {
+      "Type": "Task",
+      "Comment": "Invoke AWS Lambda function (warehouse-upsert)",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:warehouse-upsert",
+        "Payload": {
+          "input.$": "$"
+        }
+      },
+      "ResultPath": "$.Persist_to_Warehouse_result",
+      "Next": "Enrichment_Complete"
+    },
+    "Enrichment_Complete": {
+      "Type": "Succeed"
+    }
+  }
+}

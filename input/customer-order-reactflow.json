@@ -1,0 +1,138 @@
+{
+  "name": "CustomerOrderOrchestration",
+  "description": "End-to-end order verification pipeline with AI fraud agent, serverless tools, HTTP fulfillment, and notifications",
+  "cloudConfig": {
+    "azureSubscriptionId": "11111111-2222-3333-4444-555555555555",
+    "azureResourceGroup": "orders-prod-rg",
+    "azureFunctionApp": "orders-functions",
+    "azureFoundryAccount": "enterprise-foundry",
+    "azureFoundryProject": "commerce-agents",
+    "awsAccountId": "123456789012",
+    "awsRegion": "us-east-1",
+    "gcpProjectId": "commerce-prod-42",
+    "gcpRegion": "us-central1"
+  },
+  "nodes": [
+    {
+      "id": "trigger_1",
+      "type": "trigger",
+      "position": { "x": 280, "y": 40 },
+      "data": {
+        "label": "Order Received Webhook",
+        "method": "POST",
+        "auth": { "mode": "managed_identity" }
+      }
+    },
+    {
+      "id": "http_1",
+      "type": "http",
+      "position": { "x": 280, "y": 170 },
+      "data": {
+        "label": "Fetch Customer Profile",
+        "method": "GET",
+        "url": "https://crm.internal.example.com/api/v1/customers/profile",
+        "headers": { "Accept": "application/json" },
+        "auth": {
+          "mode": "oauth2",
+          "audience": "https://crm.internal.example.com",
+          "connectionArn": "arn:aws:events:us-east-1:123456789012:connection/crm-oauth"
+        }
+      }
+    },
+    {
+      "id": "agent_1",
+      "type": "agent",
+      "position": { "x": 280, "y": 310 },
+      "data": {
+        "label": "Fraud Risk Agent",
+        "agentName": "fraud-risk-evaluator",
+        "prompt": "Evaluate transaction risk using customer history and cart signals.",
+        "auth": {
+          "mode": "agent_identity",
+          "blueprintId": "b8c9d0e1-0000-4000-a000-000000000001",
+          "agentIdentityId": "agent-fraud-risk-01",
+          "fmiPath": "agents/commerce/fraud-risk-01",
+          "workloadIdentityName": "fraud-risk-evaluator-wi",
+          "spiffeId": "spiffe://commerce-prod-42.svc.id.goog/ns/agents/sa/fraud-risk-evaluator",
+          "scopes": ["https://ai.azure.com/.default", "https://www.googleapis.com/auth/cloud-platform"]
+        }
+      }
+    },
+    {
+      "id": "cond_1",
+      "type": "condition",
+      "position": { "x": 280, "y": 460 },
+      "data": {
+        "label": "Risk Score Threshold",
+        "expression": "$.riskScore > 75",
+        "left": "$.riskScore",
+        "operator": "gt",
+        "right": 75
+      }
+    },
+    {
+      "id": "tool_1",
+      "type": "tool",
+      "position": { "x": 80, "y": 610 },
+      "data": {
+        "label": "Hold & Flag Order",
+        "functionName": "hold-suspicious-order",
+        "method": "POST",
+        "auth": { "mode": "managed_identity" }
+      }
+    },
+    {
+      "id": "tool_2",
+      "type": "tool",
+      "position": { "x": 480, "y": 610 },
+      "data": {
+        "label": "Reserve Inventory",
+        "functionName": "reserve-warehouse-stock",
+        "method": "POST",
+        "auth": { "mode": "managed_identity" }
+      }
+    },
+    {
+      "id": "loop_1",
+      "type": "loop",
+      "position": { "x": 280, "y": 760 },
+      "data": {
+        "label": "Notify Fulfillment Channels",
+        "itemsExpression": "$.channels",
+        "itemVar": "channel",
+        "maxConcurrency": 4,
+        "nodes": [
+          {
+            "id": "loop_http",
+            "type": "http",
+            "data": {
+              "label": "Dispatch Channel Webhook",
+              "method": "POST",
+              "url": "https://notify.internal.example.com/dispatch"
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "id": "end_1",
+      "type": "end",
+      "position": { "x": 280, "y": 910 },
+      "data": {
+        "label": "Order Orchestrated",
+        "status": "Succeeded"
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "trigger_1", "target": "http_1" },
+    { "id": "e2", "source": "http_1", "target": "agent_1" },
+    { "id": "e3", "source": "agent_1", "target": "cond_1" },
+    { "id": "e4", "source": "cond_1", "target": "tool_1", "sourceHandle": "true", "label": "true" },
+    { "id": "e5", "source": "cond_1", "target": "tool_2", "sourceHandle": "false", "label": "false" },
+    { "id": "e6", "source": "tool_1", "target": "loop_1" },
+    { "id": "e7", "source": "tool_2", "target": "loop_1" },
+    { "id": "e8", "source": "loop_1", "target": "end_1" }
+  ]
+}

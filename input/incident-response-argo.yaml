@@ -1,0 +1,71 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: incident-response-triage
+  annotations:
+    workflows.argoproj.io/description: "Automated P1 incident triage with OBO agent identity and escalation"
+    flowconverter.io/azure-foundry-account: sre-foundry-prod
+    flowconverter.io/azure-foundry-project: incident-copilot
+    flowconverter.io/aws-region: us-west-2
+    flowconverter.io/gcp-project-id: sre-platform-prod
+    flowconverter.io/gcp-region: us-central1
+spec:
+  entrypoint: incident-dag
+  serviceAccountName: sre-workflow-sa
+  templates:
+    - name: incident-dag
+      dag:
+        tasks:
+          - name: fetch-alert-payload
+            template: get-alert-http
+          - name: triage-root-cause
+            template: sre-triage-agent
+            dependencies: [fetch-alert-payload]
+            arguments:
+              parameters:
+                - name: prompt
+                  value: "Correlate alert logs, trace anomalies, and propose mitigation."
+          - name: cool-down-wait
+            template: wait-before-recheck
+            dependencies: [triage-root-cause]
+          - name: run-remediation-items
+            template: execute-remediation-fn
+            dependencies: [cool-down-wait]
+            withItems:
+              - restart-canary
+              - drain-unhealthy-az
+          - name: page-oncall
+            template: pagerduty-http
+            dependencies: [run-remediation-items]
+            when: "{{tasks.triage-root-cause.outputs.severity}} == P1"
+    - name: get-alert-http
+      http:
+        method: GET
+        url: https://observability.internal.example.com/api/alerts/active
+    - name: sre-triage-agent
+      metadata:
+        annotations:
+          flowconverter.io/kind: agent
+          flowconverter.io/agent-name: sre-incident-copilot
+          flowconverter.io/auth-mode: obo
+          flowconverter.io/blueprint-id: bp-sre-copilot-99
+          flowconverter.io/agent-identity-id: agent-sre-triage-01
+          flowconverter.io/fmi-path: agents/sre/triage-01
+          flowconverter.io/oauth2-provider: pagerduty-okta-obo
+          flowconverter.io/scopes: "incidents.read,services.read,logs.query"
+      container:
+        image: ghcr.io/org/sre-agent:2.4.0
+    - name: wait-before-recheck
+      suspend:
+        duration: "30s"
+    - name: execute-remediation-fn
+      metadata:
+        annotations:
+          flowconverter.io/kind: tool
+          flowconverter.io/function-name: run-k8s-remediation
+      container:
+        image: ghcr.io/org/remediation-fn:1.2.0
+    - name: pagerduty-http
+      http:
+        method: POST
+        url: https://events.pagerduty.com/v2/enqueue

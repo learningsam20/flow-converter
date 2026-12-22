@@ -1,0 +1,17 @@
+{
+  "name": "@flowconverter/cli",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "flowconverter": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "cli": "tsx src/index.ts",
+    "test": "node --test dist/**/*.test.js"
+  },
+  "dependencies": {
+    "commander": "^13.1.0",
+    "flowconverter-core": "^1.0.0"
+  }
+}

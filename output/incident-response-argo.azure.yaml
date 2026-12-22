@@ -1,0 +1,125 @@
+$schema: https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#
+contentVersion: 1.0.0.0
+parameters:
+  $connections:
+    defaultValue: {}
+    type: Object
+  azureTenantId:
+    type: String
+    defaultValue: <YOUR_AZURE_TENANT_ID>
+  agentBlueprintClientId:
+    type: String
+    defaultValue: <YOUR_AGENT_IDENTITY_BLUEPRINT_APP_ID>
+triggers:
+  Trigger_incident-dag:
+    type: Request
+    kind: Http
+    inputs:
+      method: POST
+      schema:
+        type: object
+        properties:
+          input:
+            type: object
+          items:
+            type: array
+actions:
+  fetch-alert-payload:
+    type: Http
+    inputs:
+      method: GET
+      uri: https://observability.internal.example.com/api/alerts/active
+    runAfter: {}
+  triage-root-cause_Acquire_Entra_Agent_ID_Token:
+    type: Http
+    inputs:
+      method: POST
+      uri: https://login.microsoftonline.com/@{parameters('azureTenantId')}/oauth2/v2.0/token
+      headers:
+        Content-Type: application/x-www-form-urlencoded
+      body: >-
+        grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&requested_token_use=on_behalf_of&client_id=bp-sre-copilot-99&fmi_path=agents/sre/triage-01&scope=incidents.read
+        services.read logs.query&assertion=@{replace(coalesce(triggerOutputs()?['headers']?['Authorization'], ''),
+        'Bearer ', '')}
+      authentication:
+        type: ManagedServiceIdentity
+        audience: api://AzureADTokenExchange
+    runAfter:
+      fetch-alert-payload:
+        - Succeeded
+    metadata:
+      identityPattern: Microsoft Entra Agent ID OBO
+      blueprintId: bp-sre-copilot-99
+      agentIdentityId: agent-sre-triage-01
+  triage-root-cause:
+    type: Http
+    inputs:
+      method: POST
+      uri: >-
+        https://sre-foundry-prod.services.ai.azure.com/api/projects/incident-copilot/agents/sre-incident-copilot/endpoint/protocols/openai/responses?api-version=v1
+      headers:
+        Content-Type: application/json
+        Authorization: Bearer @{body('triage-root-cause_Acquire_Entra_Agent_ID_Token')?['access_token']}
+        x-ms-agent-identity: agent-sre-triage-01
+        x-ms-agent-blueprint-id: bp-sre-copilot-99
+      body:
+        input: Correlate alert logs, trace anomalies, and propose mitigation.
+    runAfter:
+      triage-root-cause_Acquire_Entra_Agent_ID_Token:
+        - Succeeded
+    metadata:
+      cloudTarget: Microsoft Foundry Hosted Agent
+      identityMode: obo
+  cool-down-wait:
+    type: Wait
+    inputs:
+      interval:
+        count: 30
+        unit: Second
+    runAfter:
+      triage-root-cause:
+        - Succeeded
+  ForEach_run-remediation-items:
+    type: Foreach
+    foreach: '@triggerBody()?[''["restart-canary","drain-unhealthy-az"]'']'
+    actions:
+      run-remediation-items:
+        type: Function
+        inputs:
+          function:
+            id: >-
+              /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group/providers/Microsoft.Web/sites/my-function-app/functions/run-k8s-remediation
+          method: POST
+          headers:
+            Content-Type: application/json
+          body:
+            args: []
+        runAfter: {}
+    runAfter:
+      cool-down-wait:
+        - Succeeded
+  When_page-oncall:
+    type: If
+    expression:
+      equals:
+        - '@bool(''{{tasks.triage-root-cause.outputs.severity}} == P1'')'
+        - true
+    actions:
+      page-oncall:
+        type: Http
+        inputs:
+          method: POST
+          uri: https://events.pagerduty.com/v2/enqueue
+        runAfter: {}
+    runAfter:
+      ForEach_run-remediation-items:
+        - Succeeded
+  Workflow_Complete:
+    type: Response
+    inputs:
+      statusCode: 200
+      body: '@{body()}'
+    runAfter:
+      When_page-oncall:
+        - Succeeded
+outputs: {}

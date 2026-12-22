@@ -1,0 +1,117 @@
+Comment: End-to-end order verification pipeline with AI fraud agent, serverless tools, HTTP fulfillment, and notifications
+StartAt: Fetch_Customer_Profile
+States:
+  Fetch_Customer_Profile:
+    Type: Task
+    Comment: >-
+      HTTP GET https://crm.internal.example.com/api/v1/customers/profile |
+      metadata={"method":"GET","url":"https://crm.internal.example.com/api/v1/customers/profile","headers":{"Accept":"application/json"}}
+    Resource: arn:aws:states:::http:invoke
+    Parameters:
+      ApiEndpoint: https://crm.internal.example.com/api/v1/customers/profile
+      Method: GET
+      Headers:
+        Accept: application/json
+      Metadata:
+        method: GET
+        url: https://crm.internal.example.com/api/v1/customers/profile
+        headers:
+          Accept: application/json
+      Authentication:
+        ConnectionArn: arn:aws:events:us-east-1:123456789012:connection/crm-oauth
+    ResultPath: $.Fetch_Customer_Profile_response
+    Next: Fraud_Risk_Agent_AgentCore_Identity
+  Fraud_Risk_Agent_AgentCore_Identity:
+    Type: Task
+    Comment: Acquire scoped Workload Access Token via Amazon Bedrock AgentCore Identity
+    Resource: arn:aws:states:::aws-sdk:bedrockagentcore:getWorkloadAccessToken
+    Parameters:
+      WorkloadName: fraud-risk-evaluator-wi
+      Region: us-east-1
+    ResultPath: $.agentIdentityToken
+    Next: Fraud_Risk_Agent
+  Fraud_Risk_Agent:
+    Type: Task
+    Comment: >-
+      Invoke Bedrock AgentCore Hosted Agent (fraud-risk-evaluator) |
+      metadata={"agentName":"fraud-risk-evaluator","prompt":"Evaluate transaction risk using customer history and cart
+      signals."}
+    Resource: arn:aws:states:::aws-sdk:bedrockagentcore:invokeAgentRuntime
+    Parameters:
+      AgentRuntimeArn: arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/fraud-risk-evaluator
+      RuntimeSessionId.$: $.sessionId
+      Payload:
+        prompt: Evaluate transaction risk using customer history and cart signals.
+        workloadAccessToken.$: $.agentIdentityToken.WorkloadAccessToken
+      Metadata:
+        agentName: fraud-risk-evaluator
+        prompt: Evaluate transaction risk using customer history and cart signals.
+    ResultPath: $.Fraud_Risk_Agent_result
+    Next: Risk_Score_Threshold
+  Risk_Score_Threshold:
+    Type: Choice
+    Comment: $.riskScore > 75
+    Choices:
+      - Variable: $.riskScore
+        NumericGreaterThan: 75
+        Next: Hold_Flag_Order
+    Default: Reserve_Inventory
+  Hold_Flag_Order:
+    Type: Task
+    Comment: >-
+      Invoke AWS Lambda function (hold-suspicious-order) |
+      metadata={"functionName":"hold-suspicious-order","method":"POST"}
+    Resource: arn:aws:states:::lambda:invoke
+    Parameters:
+      FunctionName: arn:aws:lambda:us-east-1:123456789012:function:hold-suspicious-order
+      Payload:
+        input.$: $
+        metadata:
+          functionName: hold-suspicious-order
+          method: POST
+    ResultPath: $.Hold_Flag_Order_result
+    Next: Notify_Fulfillment_Channels
+  Reserve_Inventory:
+    Type: Task
+    Comment: >-
+      Invoke AWS Lambda function (reserve-warehouse-stock) |
+      metadata={"functionName":"reserve-warehouse-stock","method":"POST"}
+    Resource: arn:aws:states:::lambda:invoke
+    Parameters:
+      FunctionName: arn:aws:lambda:us-east-1:123456789012:function:reserve-warehouse-stock
+      Payload:
+        input.$: $
+        metadata:
+          functionName: reserve-warehouse-stock
+          method: POST
+    ResultPath: $.Reserve_Inventory_result
+    Next: Notify_Fulfillment_Channels
+  Notify_Fulfillment_Channels:
+    Type: Map
+    ItemsPath: $.channels
+    MaxConcurrency: 4
+    ItemProcessor:
+      ProcessorConfig:
+        Mode: INLINE
+      StartAt: Dispatch_Channel_Webhook
+      States:
+        Dispatch_Channel_Webhook:
+          Type: Task
+          Comment: >-
+            HTTP POST https://notify.internal.example.com/dispatch |
+            metadata={"method":"POST","url":"https://notify.internal.example.com/dispatch"}
+          Resource: arn:aws:states:::http:invoke
+          Parameters:
+            ApiEndpoint: https://notify.internal.example.com/dispatch
+            Method: POST
+            Metadata:
+              method: POST
+              url: https://notify.internal.example.com/dispatch
+            Authentication:
+              ConnectionArn: arn:aws:events:us-east-1:123456789012:connection/Dispatch_Channel_Webhook-connection
+          ResultPath: $.Dispatch_Channel_Webhook_response
+          End: true
+    ResultPath: $.Notify_Fulfillment_Channels_results
+    Next: Order_Orchestrated
+  Order_Orchestrated:
+    Type: Succeed

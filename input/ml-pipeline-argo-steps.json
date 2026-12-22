@@ -1,0 +1,93 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Workflow",
+  "metadata": {
+    "name": "research-brief-steps",
+    "annotations": {
+      "workflows.argoproj.io/description": "Multi-step Argo Steps workflow with parallel tool calls and Gemini/Foundry/AgentCore agent synthesis"
+    }
+  },
+  "spec": {
+    "entrypoint": "main-steps",
+    "serviceAccountName": "research-runner-sa",
+    "templates": [
+      {
+        "name": "main-steps",
+        "steps": [
+          [
+            {
+              "name": "fetch-sources",
+              "template": "search-docs-fn"
+            },
+            {
+              "name": "fetch-market-feed",
+              "template": "market-http"
+            }
+          ],
+          [
+            {
+              "name": "synthesize-brief",
+              "template": "research-agent",
+              "arguments": {
+                "parameters": [
+                  { "name": "prompt", "value": "Synthesize executive research brief with citations." }
+                ]
+              }
+            }
+          ],
+          [
+            {
+              "name": "publish-brief",
+              "template": "publish-fn"
+            }
+          ]
+        ]
+      },
+      {
+        "name": "search-docs-fn",
+        "metadata": {
+          "annotations": {
+            "flowconverter.io/kind": "tool",
+            "flowconverter.io/function-name": "vector-doc-search"
+          }
+        },
+        "container": {
+          "image": "ghcr.io/org/vector-search:1.0"
+        }
+      },
+      {
+        "name": "market-http",
+        "http": {
+          "method": "GET",
+          "url": "https://market.internal.example.com/v1/snapshot"
+        }
+      },
+      {
+        "name": "research-agent",
+        "metadata": {
+          "annotations": {
+            "flowconverter.io/kind": "agent",
+            "flowconverter.io/agent-name": "executive-research-agent",
+            "flowconverter.io/auth-mode": "agent_identity",
+            "flowconverter.io/agent-identity-id": "agent-research-07"
+          }
+        },
+        "container": {
+          "image": "ghcr.io/org/research-agent:1.5"
+        }
+      },
+      {
+        "name": "publish-fn",
+        "metadata": {
+          "annotations": {
+            "flowconverter.io/kind": "tool",
+            "flowconverter.io/function-name": "publish-brief-pdf"
+          }
+        },
+        "container": {
+          "image": "ghcr.io/org/publisher:1.0"
+        }
+      }
+    ]
+  }
+}

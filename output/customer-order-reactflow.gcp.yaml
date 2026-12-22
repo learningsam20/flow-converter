@@ -1,0 +1,78 @@
+main:
+  params:
+    - input
+  steps:
+    - Fetch_Customer_Profile:
+        call: http.request
+        args:
+          url: https://crm.internal.example.com/api/v1/customers/profile
+          method: GET
+          headers:
+            Accept: application/json
+          auth:
+            type: OAuth2
+            scopes:
+              - https://www.googleapis.com/auth/cloud-platform
+        result: Fetch_Customer_Profile_response
+    - Fraud_Risk_Agent_identity_context:
+        assign:
+          - Fraud_Risk_Agent_identity:
+              identity_type: AGENT_IDENTITY
+              spiffe_id: spiffe://commerce-prod-42.svc.id.goog/ns/agents/sa/fraud-risk-evaluator
+              service_account: agent-fraud-risk-evaluator@commerce-prod-42.iam.gserviceaccount.com
+              scopes:
+                - https://ai.azure.com/.default
+                - https://www.googleapis.com/auth/cloud-platform
+    - Fraud_Risk_Agent:
+        call: http.post
+        args:
+          url: >-
+            https://us-central1-aiplatform.googleapis.com/v1/projects/commerce-prod-42/locations/us-central1/reasoningEngines/fraud-risk-evaluator:query
+          auth:
+            type: OAuth2
+            scopes:
+              - https://ai.azure.com/.default
+              - https://www.googleapis.com/auth/cloud-platform
+          headers:
+            Content-Type: application/json
+            X-Goog-Agent-Identity: ${Fraud_Risk_Agent_identity.spiffe_id}
+          body:
+            input:
+              prompt: Evaluate transaction risk using customer history and cart signals.
+              identity_context: ${Fraud_Risk_Agent_identity}
+        result: Fraud_Risk_Agent_result
+    - Risk_Score_Threshold:
+        switch:
+          - condition: ${input.riskScore > 75}
+            steps:
+              - Hold_Flag_Order:
+                  call: http.post
+                  args:
+                    url: https://us-central1-commerce-prod-42.cloudfunctions.net/hold-suspicious-order
+                    auth:
+                      type: OIDC
+                    body: ${input}
+                  result: Hold_Flag_Order_result
+          - condition: ${true}
+            steps:
+              - Reserve_Inventory:
+                  call: http.post
+                  args:
+                    url: https://us-central1-commerce-prod-42.cloudfunctions.net/reserve-warehouse-stock
+                    auth:
+                      type: OIDC
+                    body: ${input}
+                  result: Reserve_Inventory_result
+    - Notify_Fulfillment_Channels:
+        for:
+          value: channel
+          in: ${input.channels}
+          steps:
+            - Dispatch_Channel_Webhook:
+                call: http.request
+                args:
+                  url: https://notify.internal.example.com/dispatch
+                  method: POST
+                result: Dispatch_Channel_Webhook_response
+    - Order_Orchestrated:
+        return: ${input}
