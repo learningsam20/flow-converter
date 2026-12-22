@@ -12,6 +12,6 @@
   },
   "dependencies": {
     "commander": "^13.1.0",
-    "flowconverter-core": "^1.0.0"
+    "flowconverter-core": "^1.1.0"
   }
 }
