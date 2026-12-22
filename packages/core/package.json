@@ -1,6 +1,6 @@
 {
   "name": "flowconverter-core",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Cross-cloud workflow transpiler converting React Flow and Argo Workflows (YAML/JSON) into Azure Logic Apps, AWS Step Functions, and GCP Cloud Workflows with agent identity and resilience policies",
   "homepage": "https://github.com/learningsam20/flow-converter/tree/main/packages/core#readme",
   "bugs": {
