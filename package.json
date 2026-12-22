@@ -1,6 +1,6 @@
 {
   "name": "flowconverter",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "description": "Cross-cloud workflow transpiler for React Flow & Argo Workflows to Azure Logic Apps, AWS Step Functions, and GCP Cloud Workflows",
   "workspaces": [
