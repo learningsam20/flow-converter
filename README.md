@@ -63,8 +63,8 @@ npm install flowconverter-core
 ### Option B: Run the Full Monorepo (CLI, REST API & Studio UI)
 
 ```bash
-git clone <your-repo-url>
-cd flowconverter
+git clone git@github.com:learningsam20/flow-converter.git
+cd flow-converter
 npm install
 npm run build
 npm test

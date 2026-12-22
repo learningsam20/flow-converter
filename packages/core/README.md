@@ -76,3 +76,7 @@ npm login
 npm pack --dry-run --workspace=packages/core
 npm publish --workspace=packages/core --access public
 ```
+
+## Source Repository
+
+[https://github.com/learningsam20/flow-converter](https://github.com/learningsam20/flow-converter/tree/main/packages/core)
