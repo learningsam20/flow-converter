@@ -4,13 +4,20 @@
   "States": {
     "Fetch_Customer_Profile": {
       "Type": "Task",
-      "Comment": "HTTP GET https://crm.internal.example.com/api/v1/customers/profile",
+      "Comment": "HTTP GET https://crm.internal.example.com/api/v1/customers/profile | metadata={\"method\":\"GET\",\"url\":\"https://crm.internal.example.com/api/v1/customers/profile\",\"headers\":{\"Accept\":\"application/json\"}}",
       "Resource": "arn:aws:states:::http:invoke",
       "Parameters": {
         "ApiEndpoint": "https://crm.internal.example.com/api/v1/customers/profile",
         "Method": "GET",
         "Headers": {
           "Accept": "application/json"
+        },
+        "Metadata": {
+          "method": "GET",
+          "url": "https://crm.internal.example.com/api/v1/customers/profile",
+          "headers": {
+            "Accept": "application/json"
+          }
         },
         "Authentication": {
           "ConnectionArn": "arn:aws:events:us-east-1:123456789012:connection/crm-oauth"
@@ -32,7 +39,7 @@
     },
     "Fraud_Risk_Agent": {
       "Type": "Task",
-      "Comment": "Invoke Bedrock AgentCore Hosted Agent (fraud-risk-evaluator)",
+      "Comment": "Invoke Bedrock AgentCore Hosted Agent (fraud-risk-evaluator) | metadata={\"agentName\":\"fraud-risk-evaluator\",\"prompt\":\"Evaluate transaction risk using customer history and cart signals.\"}",
       "Resource": "arn:aws:states:::aws-sdk:bedrockagentcore:invokeAgentRuntime",
       "Parameters": {
         "AgentRuntimeArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/fraud-risk-evaluator",
@@ -40,6 +47,10 @@
         "Payload": {
           "prompt": "Evaluate transaction risk using customer history and cart signals.",
           "workloadAccessToken.$": "$.agentIdentityToken.WorkloadAccessToken"
+        },
+        "Metadata": {
+          "agentName": "fraud-risk-evaluator",
+          "prompt": "Evaluate transaction risk using customer history and cart signals."
         }
       },
       "ResultPath": "$.Fraud_Risk_Agent_result",
@@ -59,12 +70,16 @@
     },
     "Hold_Flag_Order": {
       "Type": "Task",
-      "Comment": "Invoke AWS Lambda function (hold-suspicious-order)",
+      "Comment": "Invoke AWS Lambda function (hold-suspicious-order) | metadata={\"functionName\":\"hold-suspicious-order\",\"method\":\"POST\"}",
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:hold-suspicious-order",
         "Payload": {
-          "input.$": "$"
+          "input.$": "$",
+          "metadata": {
+            "functionName": "hold-suspicious-order",
+            "method": "POST"
+          }
         }
       },
       "ResultPath": "$.Hold_Flag_Order_result",
@@ -72,12 +87,16 @@
     },
     "Reserve_Inventory": {
       "Type": "Task",
-      "Comment": "Invoke AWS Lambda function (reserve-warehouse-stock)",
+      "Comment": "Invoke AWS Lambda function (reserve-warehouse-stock) | metadata={\"functionName\":\"reserve-warehouse-stock\",\"method\":\"POST\"}",
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:reserve-warehouse-stock",
         "Payload": {
-          "input.$": "$"
+          "input.$": "$",
+          "metadata": {
+            "functionName": "reserve-warehouse-stock",
+            "method": "POST"
+          }
         }
       },
       "ResultPath": "$.Reserve_Inventory_result",
@@ -95,11 +114,15 @@
         "States": {
           "Dispatch_Channel_Webhook": {
             "Type": "Task",
-            "Comment": "HTTP POST https://notify.internal.example.com/dispatch",
+            "Comment": "HTTP POST https://notify.internal.example.com/dispatch | metadata={\"method\":\"POST\",\"url\":\"https://notify.internal.example.com/dispatch\"}",
             "Resource": "arn:aws:states:::http:invoke",
             "Parameters": {
               "ApiEndpoint": "https://notify.internal.example.com/dispatch",
               "Method": "POST",
+              "Metadata": {
+                "method": "POST",
+                "url": "https://notify.internal.example.com/dispatch"
+              },
               "Authentication": {
                 "ConnectionArn": "arn:aws:events:us-east-1:123456789012:connection/Dispatch_Channel_Webhook-connection"
               }

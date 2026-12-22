@@ -52,7 +52,14 @@
           "credentialType": "ManagedServiceIdentity"
         }
       },
-      "runAfter": {}
+      "runAfter": {},
+      "metadata": {
+        "method": "GET",
+        "url": "https://crm.internal.example.com/api/v1/customers/profile",
+        "headers": {
+          "Accept": "application/json"
+        }
+      }
     },
     "Fraud_Risk_Agent_Acquire_Entra_Agent_ID_Token": {
       "type": "Http",
@@ -100,6 +107,8 @@
         ]
       },
       "metadata": {
+        "agentName": "fraud-risk-evaluator",
+        "prompt": "Evaluate transaction risk using customer history and cart signals.",
         "cloudTarget": "Microsoft Foundry Hosted Agent",
         "identityMode": "agent_identity"
       }
@@ -125,7 +134,11 @@
             },
             "body": "@triggerBody()"
           },
-          "runAfter": {}
+          "runAfter": {},
+          "metadata": {
+            "functionName": "hold-suspicious-order",
+            "method": "POST"
+          }
         }
       },
       "else": {
@@ -142,7 +155,11 @@
               },
               "body": "@triggerBody()"
             },
-            "runAfter": {}
+            "runAfter": {},
+            "metadata": {
+              "functionName": "reserve-warehouse-stock",
+              "method": "POST"
+            }
           }
         }
       },
@@ -150,6 +167,12 @@
         "Fraud_Risk_Agent": [
           "Succeeded"
         ]
+      },
+      "metadata": {
+        "expression": "$.riskScore > 75",
+        "left": "$.riskScore",
+        "operator": "gt",
+        "right": 75
       }
     },
     "Notify_Fulfillment_Channels": {
@@ -162,7 +185,11 @@
             "method": "POST",
             "uri": "https://notify.internal.example.com/dispatch"
           },
-          "runAfter": {}
+          "runAfter": {},
+          "metadata": {
+            "method": "POST",
+            "url": "https://notify.internal.example.com/dispatch"
+          }
         }
       },
       "runtimeConfiguration": {
@@ -174,6 +201,11 @@
         "Risk_Score_Threshold": [
           "Succeeded"
         ]
+      },
+      "metadata": {
+        "itemsExpression": "$.channels",
+        "itemVar": "channel",
+        "maxConcurrency": 4
       }
     },
     "Order_Orchestrated": {
@@ -186,6 +218,9 @@
         "Notify_Fulfillment_Channels": [
           "Succeeded"
         ]
+      },
+      "metadata": {
+        "status": "Succeeded"
       }
     }
   },

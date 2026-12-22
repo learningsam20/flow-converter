@@ -40,6 +40,9 @@ main:
             input:
               prompt: Evaluate transaction risk using customer history and cart signals.
               identity_context: ${Fraud_Risk_Agent_identity}
+              metadata:
+                agentName: fraud-risk-evaluator
+                prompt: Evaluate transaction risk using customer history and cart signals.
         result: Fraud_Risk_Agent_result
     - Risk_Score_Threshold:
         switch:
@@ -51,7 +54,11 @@ main:
                     url: https://us-central1-commerce-prod-42.cloudfunctions.net/hold-suspicious-order
                     auth:
                       type: OIDC
-                    body: ${input}
+                    body:
+                      input: ${input}
+                      metadata:
+                        functionName: hold-suspicious-order
+                        method: POST
                   result: Hold_Flag_Order_result
           - condition: ${true}
             steps:
@@ -61,7 +68,11 @@ main:
                     url: https://us-central1-commerce-prod-42.cloudfunctions.net/reserve-warehouse-stock
                     auth:
                       type: OIDC
-                    body: ${input}
+                    body:
+                      input: ${input}
+                      metadata:
+                        functionName: reserve-warehouse-stock
+                        method: POST
                   result: Reserve_Inventory_result
     - Notify_Fulfillment_Channels:
         for:
